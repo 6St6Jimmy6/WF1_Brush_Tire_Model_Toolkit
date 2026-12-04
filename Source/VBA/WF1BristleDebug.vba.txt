@@ -1,0 +1,132 @@
+Attribute VB_Name = "WF1BristleDebug"
+Option Explicit
+' Read the existing pure-slip UDF arrays; do not implement another brush solver.
+' Combined force is the same global ellipse reduction as CombinedBrushPoint.
+Public Function WF1BristleDetail(ByVal Fz As Double, ByVal aLon As Double, ByVal aLat As Double, _
+    ByVal cpx As Double, ByVal slipScale As Double, ByVal angle As Double, _
+    ByVal muX As Double, ByVal muY As Double, ByVal bs As Double, ByVal kx As Double, ByVal ky As Double, _
+    ByVal kt As Double, ByVal kb As Double, ByVal staticX As Double, ByVal staticY As Double, _
+    ByVal multX As Double, ByVal multY As Double, ByVal bend As Double, ByVal bias As Double, _
+    ByVal exponent As Double, ByVal trans As Double, ByVal n As Long, _
+    ByVal camber As Double, ByVal camberK As Double, ByVal radius As Double) As Variant
+    On Error GoTo Invalid
+    Dim lon As Variant, lat As Variant, latC As Variant, comb As Variant, out() As Variant
+    Dim i As Long, j As Long, r As Long, dx As Double, dy As Double, actualSlip As Double, direction As Double
+    Dim signedBias As Double, factor As Double, lonDemand As Double, latDemand As Double
+    Dim fX As Double, fY As Double, capX As Double, capY As Double, staticCapX As Double, staticCapY As Double
+    Dim stateX As Long, stateY As Long, cX As Double, cY As Double, usage As Double, capC As Double
+    Dim hdr As Variant
+    If Fz <= 0# Or aLon <= 0# Or aLat <= 0# Or n < 2 Or n > 64 Or muX <= 0# Or muY <= 0# Then GoTo Invalid
+    If Abs(cpx) > 1# Or Abs(angle) > 45# Or slipScale <= 0# Then GoTo Invalid
+    dx = 2# * aLon / n: dy = 2# * aLat / n
+    direction = Sgn(cpx): signedBias = bias
+    If cpx < 0# Then signedBias = -bias
+    actualSlip = cpx * slipScale
+    If Abs(actualSlip) > 1# Then GoTo Invalid
+    lon = LonContactPatchCurvePoints(Fz, aLon, muX, Abs(cpx), bs, kx, signedBias, exponent, slipScale, n, staticX, multX)
+    lat = LatPolyMzTwStaticElementDetail(Fz, aLat, muY, angle, bs, ky, kt, kb, staticY, multY, bend, trans, n, camber, camberK, radius)
+    If IsError(lon) Or IsError(lat) Then GoTo Invalid
+    If Not IsArray(lon) Or Not IsArray(lat) Then GoTo Invalid
+    ' The combined model uses the longitudinal contact length for both axes.
+    If Abs(aLon - aLat) < 0.000000001 Then
+        latC = lat
+    Else
+        latC = LatPolyMzTwStaticElementDetail(Fz, aLon, muY, angle, bs, ky, kt, kb, staticY, multY, bend, trans, n, camber, camberK, radius)
+    End If
+    comb = CombinedBrushPoint(Fz, aLon, actualSlip, angle, muX, muY, bs, kx, ky, kt, kb, staticX, staticY, multX, multY, bend, bias, exponent, trans, n, camber, camberK, radius)
+    If IsError(comb) Or IsError(latC) Then GoTo Invalid
+    If Not IsArray(comb) Or Not IsArray(latC) Then GoTo Invalid
+    factor = CDbl(comb(2, 10))
+    hdr = Split("Bristle|x/a|x lon (mm)|x lat (mm)|Lon inferred normal (N)|Lat normal (N)|Lon elastic demand (N)|Lat net elastic demand (N)|Lon slide cap (N)|Lat slide cap (N)|Lon total limit (N)|Lat static reference (N)|Pure Fx (N)|Pure Fy (N)|Lon state|Lat state|Lon elastic displacement (mm)|Lat net displacement (mm)|Lat carcass displacement (mm)|Combined Fx (N)|Combined Fy (N)|Combined magnitude (N)|Combined directional slide ref (N)|Combined usage/ref|Combined source state|Ellipse scale|Lon stick magnitude|Lon slide magnitude|Lon unused limit|Lat stick magnitude|Lat slide magnitude|Lat unused limit|Combined stick magnitude|Combined slide magnitude|Combined unused ref|Util stick|Util slide|Util unused|Lon stick dx (mm)|Lon slide dx (mm)|Lat ideal displacement (mm)|Combined Mz strip (Nm)", "|")
+    ReDim out(1 To n + 1, 1 To UBound(hdr) + 1)
+    For j = 0 To UBound(hdr): out(1, j + 1) = hdr(j): Next j
+    For i = 1 To n
+        r = 2 * i + 1 ' Lon patch: header, zero edge, two points per strip, zero edge.
+        capX = CDbl(lon(r, 2)) * dx: capY = CDbl(lat(i + 1, 4))
+        staticCapX = CDbl(lon(r, 9)) * dx
+        staticCapY = capY * WorksheetFunction.Max(1#, staticY / muY)
+        lonDemand = direction * CDbl(lon(r, 3)) * dx
+        latDemand = CDbl(lat(i + 1, 7)) / 1000# * bs * ky * dy
+        fX = direction * CDbl(lon(r, 7)) * dx: fY = CDbl(lat(i + 1, 14))
+        stateX = 0: If Abs(CDbl(lon(r, 4))) > 0# Then stateX = 1
+        stateY = CLng(lat(i + 1, 10))
+        cX = fX * factor: cY = CDbl(latC(i + 1, 14)) * factor
+        capC = 0#: usage = 0#
+        If capX > 0# And CDbl(latC(i + 1, 4)) > 0# Then
+            usage = Sqr((cX / capX) ^ 2 + (cY / CDbl(latC(i + 1, 4))) ^ 2)
+            If usage > 0# Then capC = Sqr(cX ^ 2 + cY ^ 2) / usage
+            If usage = 0# Then capC = WorksheetFunction.Min(capX, CDbl(latC(i + 1, 4)))
+        End If
+        j = i + 1
+        out(j, 1) = i: out(j, 2) = -1# + (2# * i - 1#) / n
+        out(j, 3) = 1000# * (-aLon + (i - 0.5) * dx): out(j, 4) = 1000# * CDbl(lat(j, 2))
+        out(j, 5) = capX / muX: out(j, 6) = lat(j, 3)
+        out(j, 7) = lonDemand: out(j, 8) = latDemand
+        out(j, 9) = capX: out(j, 10) = capY
+        out(j, 11) = staticCapX: out(j, 12) = staticCapY
+        out(j, 13) = fX: out(j, 14) = fY
+        out(j, 15) = stateX: out(j, 16) = stateY
+        out(j, 17) = 1000# * lonDemand / (bs * kx * dx)
+        out(j, 18) = lat(j, 7): out(j, 19) = lat(j, 6)
+        out(j, 20) = cX: out(j, 21) = cY: out(j, 22) = Sqr(cX ^ 2 + cY ^ 2)
+        out(j, 23) = capC: out(j, 24) = usage
+        out(j, 25) = IIf(stateX = 1 Or CLng(latC(j, 10)) = 1, 1, 0)
+        out(j, 26) = factor
+        out(j, 27) = IIf(stateX = 0, Abs(fX), 0#): out(j, 28) = IIf(stateX = 1, Abs(fX), 0#)
+        out(j, 29) = WorksheetFunction.Max(0#, staticCapX - Abs(fX))
+        out(j, 30) = IIf(stateY = 0, Abs(fY), 0#): out(j, 31) = IIf(stateY = 1, Abs(fY), 0#)
+        out(j, 32) = WorksheetFunction.Max(0#, staticCapY - Abs(fY))
+        out(j, 33) = IIf(out(j, 25) = 0, out(j, 22), 0#): out(j, 34) = IIf(out(j, 25) = 1, out(j, 22), 0#)
+        out(j, 35) = WorksheetFunction.Max(0#, capC - CDbl(out(j, 22)))
+        out(j, 36) = IIf(out(j, 25) = 0, usage, 0#): out(j, 37) = IIf(out(j, 25) = 1, usage, 0#)
+        out(j, 38) = WorksheetFunction.Max(0#, 1# - usage)
+        out(j, 39) = IIf(stateX = 0, out(j, 17), 0#): out(j, 40) = IIf(stateX = 1, out(j, 17), 0#)
+        out(j, 41) = lat(j, 5): out(j, 42) = CDbl(latC(j, 16)) * factor
+    Next i
+    WF1BristleDetail = out
+    Exit Function
+Invalid:
+    WF1BristleDetail = CVErr(xlErrNum)
+End Function
+
+' Top view: arrows are line segments with NA separators, split by source state.
+' mode 0 = elastic displacement; mode 1 = ellipse-limited force.
+Public Function WF1BristleVectors(ByVal detail As Variant, ByVal mode As Long, ByVal displayScale As Double) As Variant
+    On Error GoTo Invalid
+    Dim d As Variant, v() As Variant, n As Long, i As Long, j As Long, k As Long
+    Dim x As Double, dx As Double, dy As Double, state As Long
+    If IsObject(detail) Then
+        d = detail.Value2
+    Else
+        d = detail
+    End If
+    If Not IsArray(d) Then GoTo Invalid
+    n = UBound(d, 1) - 1
+    If n < 1 Or n > 64 Or displayScale < 0# Then GoTo Invalid
+    ReDim v(1 To n * 3 + 1, 1 To 5)
+    v(1, 1) = "Anchor x (mm)": v(1, 2) = "Stick x (mm)": v(1, 3) = "Stick y (mm)"
+    v(1, 4) = "Slide-source x (mm)": v(1, 5) = "Slide-source y (mm)"
+    For i = 1 To n
+        j = 3 * (i - 1) + 2
+        x = CDbl(d(i + 1, 3))
+        state = CLng(d(i + 1, 25))
+        If mode = 0 Then
+            dx = CDbl(d(i + 1, 17)) * displayScale
+            dy = CDbl(d(i + 1, 18)) * displayScale
+        Else
+            dx = CDbl(d(i + 1, 20)) * displayScale
+            dy = CDbl(d(i + 1, 21)) * displayScale
+        End If
+        For k = 1 To 5
+            v(j, k) = CVErr(xlErrNA): v(j + 1, k) = CVErr(xlErrNA): v(j + 2, k) = CVErr(xlErrNA)
+        Next k
+        v(j, 1) = x
+        k = IIf(state = 1, 4, 2)
+        v(j, k) = x: v(j, k + 1) = 0#
+        v(j + 1, k) = x + dx: v(j + 1, k + 1) = dy
+    Next i
+    WF1BristleVectors = v
+    Exit Function
+Invalid:
+    WF1BristleVectors = CVErr(xlErrNum)
+End Function

@@ -1,0 +1,181 @@
+Attribute VB_Name = "Module13"
+Option Explicit
+' Longitudinal contact-patch force-density chart (N/m).
+' Header row, zero-force outer endpoints, and two XY points per element.
+' Static force limit is the limit for ADDITIONAL static contribution.
+' Total force limit = sliding limit + additional static limit.
+' Elastic demand is hidden if above the highest local Total Force Limit.
+' At x=+a both elastic demands are 0. Existing force physics unchanged.
+' Total elastic demand includes the additional static sticking multiplier.
+
+Public Function LonContactPatchCurvePoints( _
+    ByVal Fz As Double, ByVal a As Double, _
+    ByVal LonSlidingFriction As Double, ByVal cpx As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LongitudinalCarcassStiffness As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal slipScale As Double, ByVal SegmentCount As Long, _
+    ByVal LonStaticFriction As Double, _
+    ByVal LonStaticSlipMultiplier As Double) As Variant
+
+    Dim elementTotal As Long
+    Dim elementIndex As Long
+    Dim colIndex As Long
+    Dim pointRow As Long
+    Dim endRow As Long
+    Dim dx As Double
+    Dim xLeft As Double
+    Dim xRight As Double
+    Dim xMid As Double
+    Dim slip As Double
+    Dim capDensity As Double
+    Dim elasticDensity As Double
+    Dim slideDensity As Double
+    Dim stickDensity As Double
+    Dim staticDensity As Double
+    Dim totalDensity As Double
+    Dim totalElasticDensity As Double
+    Dim highestTotalLimit As Double
+    Dim extraTotalElasticElement As Long
+    Dim extraFactor As Double
+    Dim forceData() As Double
+    Dim dataResult() As Variant
+    Dim rowHeaders(1 To 10) As String
+
+    elementTotal = ElementCount(SegmentCount)
+    endRow = 2 * elementTotal + 3
+    ReDim dataResult(1 To endRow, 1 To 10)
+    ReDim forceData(1 To elementTotal, 1 To 9)
+
+    rowHeaders(1) = "Contact position x (m)"
+    rowHeaders(2) = "Sliding force limit (N/m)"
+    rowHeaders(3) = "Sliding elastic force demand (N/m)"
+    rowHeaders(4) = "Sliding force (N/m)"
+    rowHeaders(5) = "Sticking force (N/m)"
+    rowHeaders(6) = "Additional static force (N/m)"
+    rowHeaders(7) = "Total braking force (N/m)"
+    rowHeaders(8) = "Static force limit (N/m)"
+    rowHeaders(9) = "Total force limit (N/m)"
+    rowHeaders(10) = "Total elastic force demand (N/m)"
+    For colIndex = 1 To 10
+        dataResult(1, colIndex) = rowHeaders(colIndex)
+    Next colIndex
+
+    If Fz <= 0# Or a <= 0# Then
+        LonContactPatchCurvePoints = dataResult
+        Exit Function
+    End If
+
+    dx = 2# * a / elementTotal
+    slip = LonMappedStaticSlip( _
+        LonActualSlipRatio(cpx, slipScale), Fz, a, _
+        LonSlidingFriction, BristleStiffnessScale, _
+        LongitudinalCarcassStiffness, _
+        LonPressureDistributionBias, _
+        LonPressureDistributionExponent, elementTotal, _
+        LonStaticSlipMultiplier)
+    'extraFactor = LonStaticFriction - 1#
+    'If extraFactor < 0# Then extraFactor = 0#
+    extraFactor = 0#
+    If LonSlidingFriction > 0# Then
+        If LonStaticFriction > LonSlidingFriction Then
+            extraFactor = LonStaticFriction / LonSlidingFriction - 1#
+        End If
+    End If
+
+    ' Pass 1: evaluate every element once, and find the highest
+    ' Total Force Limit (sliding limit plus additional static limit).
+    highestTotalLimit = 0#
+    For elementIndex = 1 To elementTotal
+        xLeft = -a + (elementIndex - 1) * dx
+        xMid = xLeft + dx / 2#
+
+        capDensity = 0#
+        elasticDensity = 0#
+        If LonSlidingFriction > 0# Then
+            capDensity = LonSlidingFriction * _
+                LonElementNormalLoad(elementIndex, elementTotal, Fz, _
+                LonPressureDistributionBias, _
+                LonPressureDistributionExponent) / dx
+        End If
+        If slip > 0# And BristleStiffnessScale > 0# And _
+            LongitudinalCarcassStiffness > 0# Then
+            elasticDensity = slip * BristleStiffnessScale * _
+                LongitudinalCarcassStiffness * (a - xMid)
+        End If
+
+        slideDensity = 0#
+        stickDensity = 0#
+        If capDensity > 0# And elasticDensity > 0# Then
+            If elasticDensity >= capDensity Then
+                slideDensity = capDensity
+            Else
+                stickDensity = elasticDensity
+            End If
+        End If
+        staticDensity = extraFactor * stickDensity
+        totalDensity = slideDensity + stickDensity + staticDensity
+        totalElasticDensity = elasticDensity * (1# + extraFactor)
+
+        forceData(elementIndex, 1) = capDensity
+        forceData(elementIndex, 2) = elasticDensity
+        forceData(elementIndex, 3) = slideDensity
+        forceData(elementIndex, 4) = stickDensity
+        forceData(elementIndex, 5) = staticDensity
+        forceData(elementIndex, 6) = totalDensity
+        forceData(elementIndex, 7) = extraFactor * capDensity
+        forceData(elementIndex, 8) = capDensity + forceData(elementIndex, 7)
+        forceData(elementIndex, 9) = totalElasticDensity
+        If forceData(elementIndex, 8) > highestTotalLimit Then _
+            highestTotalLimit = forceData(elementIndex, 8)
+    Next elementIndex
+
+    ' Outer chart endpoints: vertical drops to zero at -a and +a.
+    ' At the positive (+a) entry edge elastic demand is physically zero.
+    dataResult(2, 1) = -a
+    dataResult(endRow, 1) = a
+    For colIndex = 2 To 10
+        dataResult(2, colIndex) = 0#
+        dataResult(endRow, colIndex) = 0#
+    Next colIndex
+    dataResult(2, 3) = CVErr(xlErrNA)
+    dataResult(endRow, 3) = 0#
+    dataResult(2, 10) = CVErr(xlErrNA)
+    dataResult(endRow, 10) = 0#
+    
+    ' Show one extra Total Elastic segment above the limit.
+    extraTotalElasticElement = 0
+
+    For elementIndex = elementTotal To 1 Step -1
+        If forceData(elementIndex, 9) > highestTotalLimit Then
+            extraTotalElasticElement = elementIndex
+            Exit For
+        End If
+    Next elementIndex
+    
+    ' Pass 2: two equal-height XY points per element for step charts.
+    For elementIndex = 1 To elementTotal
+        pointRow = elementIndex * 2 + 1
+        xLeft = -a + (elementIndex - 1) * dx
+        xRight = xLeft + dx
+        dataResult(pointRow, 1) = xLeft
+        dataResult(pointRow + 1, 1) = xRight
+
+        For colIndex = 2 To 10
+            If (colIndex = 3 And _
+                forceData(elementIndex, 2) > highestTotalLimit) Or _
+                (colIndex = 10 And _
+                forceData(elementIndex, 9) > highestTotalLimit And _
+                elementIndex <> extraTotalElasticElement) Then
+                dataResult(pointRow, colIndex) = CVErr(xlErrNA)
+                dataResult(pointRow + 1, colIndex) = CVErr(xlErrNA)
+            Else
+                dataResult(pointRow, colIndex) = forceData(elementIndex, colIndex - 1)
+                dataResult(pointRow + 1, colIndex) = forceData(elementIndex, colIndex - 1)
+            End If
+        Next colIndex
+    Next elementIndex
+
+    LonContactPatchCurvePoints = dataResult
+End Function

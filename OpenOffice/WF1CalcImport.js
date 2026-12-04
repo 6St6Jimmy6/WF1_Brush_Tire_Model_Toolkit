@@ -1,0 +1,21 @@
+'use strict';
+// Native Calc bridge: produces a validated, typed tab-separated batch; no Excel/COM dependencies.
+const fs=require('fs'), path=require('path'), cp=require('child_process');
+const schema=require('./WF1Schema.json');
+const R=require('./WF1Reader.js');
+const [mode,source,target]=process.argv.slice(2);
+const out=[];
+function text(v){v=String(v);if(/[\t\r\n]/.test(v))throw Error('Control character in imported string');return v;}
+function cell(sheet,address,value){if(typeof value==='number'&&!Number.isFinite(value))throw Error('Nonfinite value');out.push([sheet,address,typeof value==='number'?'N':'S',text(value)].join('\t'));}
+function col(i){let s='';while(i>0){i--;s=String.fromCharCode(65+i%26)+s;i=Math.floor(i/26)}return s}
+function fieldMap(obj){return Object.fromEntries(obj.fields.map(f=>[f.name,f.value]));}
+function pairMap(obj,mapping){let m=fieldMap(obj),pairs=[];for(const [k,addresses] of Object.entries(mapping)){if(!(k in m))throw Error('Missing '+k);let a=Array.isArray(m[k])?m[k]:[m[k]];if(a.length!==addresses.length)throw Error('Wrong count '+k);addresses.forEach((v,i)=>pairs.push([v,a[i]]));}return pairs}
+function readGame(file){const r=R.parse(fs.readFileSync(file),path.basename(file));if(r.kind==='vpdp'&&r.version===0&&r.profileVersion===19){for(const p of r.profiles)validate(p);return r;}if(['vtif','vtir'].includes(r.kind)&&r.version===4)return r;throw Error('Unsupported WF1 file version');}
+function validate(p){pairMap(p,schema.profile);for(const n of Object.keys(schema.curves)){let c=p.curves[n];if(!c||![0,1].includes(c.type)||!c.knots.length||c.knots.length>64)throw Error('Unsupported curve: '+n);for(let i=0;i<c.knots.length;i++){let k=c.knots[i];if([...k.position,...k.left,...k.right].some(v=>!Number.isFinite(v))||(i>0&&k.position[0]<c.knots[i-1].position[0]))throw Error('Invalid curve: '+n);}}}
+function apply(p,filename){validate(p);for(const [a,v] of pairMap(p,schema.profile))cell('Tire Setup',a,v);for(const [n,l] of Object.entries(schema.curves)){let c=p.curves[n],s=l.start,f=l.first;out.push(['Tire Setup',`A${f}:H${f+63}`,'C',''].join('\t'));for(const [a,v] of Object.entries({['B'+(s+1)]:c.type,['D'+(s+1)]:c.knots.length,['F'+(s+1)]:c.beforeInterp,['H'+(s+1)]:c.afterInterp,['B'+(s+3)]:c.afterFirst[0],['C'+(s+3)]:c.afterFirst[1],['E'+(s+3)]:c.beforeLast[0],['F'+(s+3)]:c.beforeLast[1]}))cell('Tire Setup',a,v);c.bounds.forEach((v,i)=>cell('Tire Setup',col(i+2)+(s+2),v));c.knots.forEach((k,i)=>[i+1,...k.position,...k.left,...k.right,k.offset].forEach((v,j)=>cell('Tire Setup',col(j+1)+(f+i),v)));}cell('Tire Setup','B4',filename);cell('Tire Setup','B7',p.name);cell('Tire Setup','K4',filename+' | '+p.name);}
+try{
+ if(!mode||!source||!target)throw Error('Usage: node WF1CalcImport.js vpdp|tire|apply source output.tsv');
+ if(mode==='apply'){const payload=JSON.parse(fs.readFileSync(source,'utf8'));apply(payload.profile,payload.source);}
+ else {let r=readGame(source);if(mode==='vpdp'){if(r.kind!=='vpdp')throw Error('Expected .vpdp');if(r.profiles.length>64)throw Error('More than 64 profiles');for(const p of r.profiles){let json=JSON.stringify(p);if(json.length>32767)throw Error('Profile too large for cell');out.push(['PROFILE',text(r.name+' | '+p.name),text(r.name),text(p.name),text(json)].join('\t'));}}else if(mode==='tire'){if(!['vtif','vtir'].includes(r.kind))throw Error('Expected .vtif or .vtir');let m=fieldMap(r);if(m.Radius<=0||m.Width<=0||m['Spring Rate']<=0)throw Error('Invalid tire dimensions');Object.assign(m,{'Source file':r.name,'Unknown tail offset':r.unknownTail.offset,'Unknown tail byte count':r.unknownTail.length,'Unknown tail (raw hex)':r.unknownTail.hex});let c=r.kind==='vtif'?'F':'G';for(const [k,rows] of Object.entries(schema.tire)){let values=Array.isArray(m[k])?m[k]:[m[k]];if(values.length!==rows.length||values.some(v=>v===undefined))throw Error('Missing tire field '+k);rows.forEach((row,i)=>cell('Tire Setup',c+row,values[i]));}cell('Tire Setup','B5',r.kind==='vtif'?'Front':'Rear');}else throw Error('Unknown mode');}
+ fs.writeFileSync(target,'OK\n'+out.join('\n')+'\n','utf8');
+}catch(e){if(target)fs.writeFileSync(target,'ERROR\n'+String(e.message).replace(/[\r\n]/g,' ')+'\n','utf8');else console.error(e.message);process.exitCode=1;}

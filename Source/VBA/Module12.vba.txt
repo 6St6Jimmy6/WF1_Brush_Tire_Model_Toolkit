@@ -1,0 +1,79 @@
+Attribute VB_Name = "Module12"
+Option Explicit
+' Longitudinal moment functions for the existing brush tire model.
+' Coordinate convention: x is positive toward the front of the tire;
+' positive rolling rotation is about the positive lateral (y) axis.
+' M_y is in N*m. These are NOT the wheel braking torque R*Fx.
+
+' Fore-aft center of pressure in metres, relative to x = 0.
+' Uses exactly the existing discrete longitudinal pressure distribution.
+Public Function LonPressureCenterOffset( _
+    ByVal a As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal SegmentCount As Long) As Double
+
+    Dim n As Long
+    Dim i As Long
+    Dim dx As Double
+    Dim x As Double
+    Dim w As Double
+    Dim weightTotal As Double
+    Dim weightedPosition As Double
+    Dim biasValue As Double
+    Dim exponentValue As Double
+
+    If a <= 0# Then Exit Function
+    n = ElementCount(SegmentCount)
+    dx = 2# * a / n
+    biasValue = limit(LonPressureDistributionBias, -1#, 1#)
+    exponentValue = limit(LonPressureDistributionExponent, 1#, 5#)
+
+    For i = 1 To n
+        x = -a + (i - 0.5) * dx
+        w = WeightAt(i, n, biasValue, exponentValue)
+        weightedPosition = weightedPosition + x * w
+        weightTotal = weightTotal + w
+    Next i
+
+    If weightTotal > 0# Then
+        LonPressureCenterOffset = weightedPosition / weightTotal
+    End If
+End Function
+
+' Moment from the existing longitudinal pressure-distribution offset.
+' About the wheel's lateral y axis; positive forward x produces negative My.
+' At zero pressure bias this returns zero; it does not model hysteresis.
+Public Function LonPressureMomentY( _
+    ByVal Fz As Double, _
+    ByVal a As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal SegmentCount As Long) As Double
+
+    If Fz <= 0# Or a <= 0# Then Exit Function
+    LonPressureMomentY = -Fz * LonPressureCenterOffset( _
+        a, LonPressureDistributionBias, _
+        LonPressureDistributionExponent, SegmentCount)
+End Function
+
+' A separate rolling-loss model using a conventional coefficient Crr.
+' Direction +1: forward wheel rotation; -1: reverse; 0: stationary.
+' Crr is dimensionless. TireRadius is in m. My is in N*m.
+' Does not use pressure bias; do not add it to LonPressureMomentY
+' unless you intentionally model two independent physical mechanisms.
+Public Function LonRollingResistanceMoment( _
+    ByVal Fz As Double, _
+    ByVal TireRadius As Double, _
+    ByVal RollingResistanceCoefficient As Double, _
+    Optional ByVal RollingDirection As Double = 1#) As Double
+
+    If Fz <= 0# Or TireRadius <= 0# Then Exit Function
+    If RollingResistanceCoefficient <= 0# Then Exit Function
+
+    If RollingDirection > 0# Then
+        LonRollingResistanceMoment = -RollingResistanceCoefficient * Fz * TireRadius
+    ElseIf RollingDirection < 0# Then
+        LonRollingResistanceMoment = RollingResistanceCoefficient * Fz * TireRadius
+    End If
+End Function

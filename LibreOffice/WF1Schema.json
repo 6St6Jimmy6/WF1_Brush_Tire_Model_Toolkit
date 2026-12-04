@@ -1,0 +1,228 @@
+{
+  "profile": {
+    "Profile Name": [
+      "B60"
+    ],
+    "Rolling Resistance (Base, Velsq, Sa)": [
+      "B61",
+      "B62",
+      "B63"
+    ],
+    "Induced Drag Coeff": [
+      "B64"
+    ],
+    "Viscous Force": [
+      "B65"
+    ],
+    "Max Viscous Force": [
+      "B66"
+    ],
+    "Slow Down": [
+      "B67"
+    ],
+    "Friction Boost": [
+      "B68"
+    ],
+    "Lat Friction (Static, Slide)": [
+      "B69",
+      "B70"
+    ],
+    "Lon Friction (Static, Slide)": [
+      "B71",
+      "B72"
+    ],
+    "Friction Curve Static (Peak Grip, At Vel, H, N)": [
+      "B73",
+      "B74",
+      "B75",
+      "B76"
+    ],
+    "Friction Curve Slide (Peak Grip, At Vel, H, N)": [
+      "B77",
+      "B78",
+      "B79",
+      "B80"
+    ],
+    "Static Friction Temperatures (Cold, Peak, Max)": [
+      "B81",
+      "B82",
+      "B83"
+    ],
+    "Static Friction Grip": [
+      "B84",
+      "B85",
+      "B86"
+    ],
+    "Sliding Adhesion Points (Log10atv)": [
+      "B87",
+      "B88",
+      "B89"
+    ],
+    "Sliding Adhesion Grip": [
+      "B90",
+      "B91",
+      "B92"
+    ],
+    "Sliding Micro Points (Log10atv)": [
+      "B93",
+      "B94",
+      "B95"
+    ],
+    "Sliding Micro Grip": [
+      "B96",
+      "B97",
+      "B98"
+    ],
+    "Sliding Macro Points (Log10atv)": [
+      "B99",
+      "B100",
+      "B101"
+    ],
+    "Sliding Macro Grip": [
+      "B102",
+      "B103",
+      "B104"
+    ],
+    "Glass Transition Temperature": [
+      "B105"
+    ],
+    "Operating Temperature": [
+      "B106"
+    ],
+    "Lat Load Sensitivity (Power, Offset)": [
+      "B107",
+      "B108"
+    ],
+    "Lon Load Sensitivity (Power, Offset)": [
+      "B109",
+      "B110"
+    ],
+    "Pressure Distribution Exponent": [
+      "B111"
+    ],
+    "Pressure Distribution Bias": [
+      "B112"
+    ],
+    "Optimal Slipangle, Load Gain K": [
+      "B113",
+      "B114"
+    ],
+    "Eff Radius Nominal Load": [
+      "B115"
+    ],
+    "Eff Radius B D E": [
+      "B116",
+      "B117",
+      "B118"
+    ],
+    "Stiffness Carcass (Lat, Lon, Twist, Bend)": [
+      "B119",
+      "B120",
+      "B121",
+      "B122"
+    ],
+    "Stiffness Camber": [
+      "B123"
+    ],
+    "Relaxation (Lat, Lon, Elem)": [
+      "B124",
+      "B125",
+      "B126"
+    ],
+    "Speed Sensitivity": [
+      "B127"
+    ],
+    "Thermal Friction Constant": [
+      "B128"
+    ]
+  },
+  "tire": {
+    "Source file": [
+      60
+    ],
+    "Tire Texture Path": [
+      61
+    ],
+    "Rim Texture Path": [
+      62
+    ],
+    "Tire marker (raw)": [
+      63
+    ],
+    "Radius": [
+      64
+    ],
+    "Width": [
+      65
+    ],
+    "Thermal Air Transfer": [
+      66
+    ],
+    "Thermal Inner Transfer": [
+      67
+    ],
+    "Spring Rate": [
+      68
+    ],
+    "Damper Rate": [
+      69
+    ],
+    "Max Deflection": [
+      70
+    ],
+    "Mass": [
+      71
+    ],
+    "Moment Of Inertia": [
+      72
+    ],
+    "Wheel Inertia": [
+      73,
+      74,
+      75
+    ],
+    "Profile": [
+      76
+    ],
+    "Embedded vptd value (raw)": [
+      77
+    ],
+    "Unknown tail offset": [
+      78
+    ],
+    "Unknown tail byte count": [
+      79
+    ],
+    "Unknown tail (raw hex)": [
+      80
+    ]
+  },
+  "curves": {
+    "Stiffness Lat Curve": {
+      "start": 160,
+      "first": 165,
+      "capacity": 64,
+      "sample": 166
+    },
+    "Stiffness Lon Curve": {
+      "start": 272,
+      "first": 277,
+      "capacity": 64,
+      "sample": 278
+    },
+    "Sensitivity Camber Lat Curve": {
+      "start": 384,
+      "first": 389,
+      "capacity": 64,
+      "sample": 390
+    },
+    "Sensitivity Camber Lon Curve": {
+      "start": 496,
+      "first": 501,
+      "capacity": 64,
+      "sample": 502
+    }
+  },
+  "rulesLastRow": 228,
+  "ruleCount": 222
+}

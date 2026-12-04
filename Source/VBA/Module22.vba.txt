@@ -1,0 +1,1446 @@
+Attribute VB_Name = "Module22"
+Option Explicit
+' ============================================================================
+' MODULE22 v6 - LATERAL STATIC FRICTION + POSITION-DEPENDENT CAMBER
+' ============================================================================
+' Replaces the former Module22 implementation. Original public function names,
+' argument order, chart columns, static parameters and bending scale retained.
+' Import INSTEAD OF old Module22; keep Module20 and the other modules intact.
+'
+' Configurable bristle count (default 8). Pressure distribution = 1 - (x/a)^2.
+' CamberDeg, StiffnessCamber, EffectiveRadius are OPTIONAL trailing arguments
+' for every previous public function. Zero camber retains v5 behavior.
+' Added LatPolyMzTwStaticCamberSignedCurve for -MaxAngle..+MaxAngle.
+' Static contribution is included IN the bending/translation equilibrium,
+' and the total aligning moment drives carcass twist.
+'
+' Base force of each sticking bristle = kstrip * net_deflection;
+' Total force of each sticking bristle = staticRatio * base force;
+' Sliding bristle force = muSlide * normal load.
+' The independent LatStaticSlipMultiplier is retained for curve fitting.
+' SegmentCount is optional and defaults to 8 for backward compatibility.
+' Supply your own SegmentCount as the LAST function argument.
+' When LatStaticFriction <= LatSlidingFriction, both additional static grip
+' and the slip multiplier are inactive.
+'
+' The model is a quasistatic increasing-slip branch, not a hysteresis solver.
+' Limitations of the established polynomial carcass approximation still apply.
+' ============================================================================
+Private Const SC_MAX_SEGMENTS As Long = 1000
+Private Const SC_PI As Double = 3.14159265358979
+Private Const SC_NCOL As Long = 12
+
+Private Type SC_CamModel
+    verticalLoad As Double
+    halfLength As Double
+    slideMu As Double
+    bs As Double
+    LatK As Double
+    TwistK As Double
+    BendK As Double
+    staticMu As Double
+    slipMultiplier As Double
+    BendScale As Double
+    TransK As Double
+    Segments As Long
+    gammaDeg As Double
+    gammaK As Double
+    effR As Double
+    ratio As Double
+    actualMultiplier As Double
+    bendCompliance As Double
+    invTranslation As Double
+End Type
+
+
+Private Function SC_Valid(ByVal Fz As Double, ByVal a As Double, _
+    ByVal slidingMu As Double, ByVal bs As Double, _
+    ByVal lateralK As Double, ByVal TwistK As Double, _
+    ByVal BendK As Double, ByVal staticMu As Double, _
+    ByVal slipMultiplier As Double, ByVal bendFactor As Double, _
+    ByVal translationK As Double, ByVal SegmentCount As Long) As Boolean
+    SC_Valid = (Fz > 0# And a > 0# And slidingMu > 0# And _
+        bs > 0# And lateralK > 0# And TwistK > 0# And _
+        BendK > 0# And staticMu >= 0# And _
+        bendFactor >= 0# And translationK >= 0# And _
+        SegmentCount >= 2 And SegmentCount <= SC_MAX_SEGMENTS)
+End Function
+
+Private Function SC_Ratio(ByVal slidingMu As Double, _
+    ByVal staticMu As Double) As Double
+    SC_Ratio = 1#
+    If staticMu > slidingMu Then
+        SC_Ratio = staticMu / slidingMu
+    End If
+End Function
+
+Private Function SC_Multiplier(ByVal slidingMu As Double, _
+    ByVal staticMu As Double, ByVal slipMultiplier As Double) As Double
+    SC_Multiplier = 1#
+    If staticMu > slidingMu And slipMultiplier > 0# Then
+        SC_Multiplier = slipMultiplier
+    End If
+End Function
+
+Private Sub SC_Setup(ByVal Fz As Double, ByVal a As Double, _
+    ByVal slidingMu As Double, ByVal bs As Double, _
+    ByVal lateralK As Double, ByRef x() As Double, _
+    ByRef dist() As Double, ByRef g() As Double, _
+    ByRef normalLoad() As Double, ByRef cap() As Double, _
+    ByRef stripK As Double)
+    Dim i As Long, t As Double, w As Double, wt As Double
+    wt = 0#
+    For i = 1 To UBound(x)
+        t = -1# + (2# * i - 1#) / UBound(x)
+        wt = wt + 1# - t * t
+    Next i
+    For i = 1 To UBound(x)
+        t = -1# + (2# * i - 1#) / UBound(x)
+        w = 1# - t * t
+        x(i) = a * t
+        dist(i) = a - x(i)
+        g(i) = a * w
+        normalLoad(i) = Fz * w / wt
+        cap(i) = slidingMu * normalLoad(i)
+    Next i
+    stripK = bs * lateralK * (2# * a / UBound(x))
+End Sub
+
+' Exact linear solution of one bristle-state branch. The first
+' nReleased elements are sliding, the remaining elements are sticking.
+' This uses a 2x2 equilibrium for translation and quadratic bending.
+Private Sub SC_Branch(ByVal inputTangent As Double, _
+    ByVal nReleased As Long, ByVal staticRatio As Double, _
+    ByVal bendCompliance As Double, ByVal inverseTranslation As Double, _
+    ByVal stripK As Double, ByRef x() As Double, _
+    ByRef dist() As Double, ByRef g() As Double, _
+    ByRef cap() As Double, ByRef total() As Double, _
+    ByRef baseForce() As Double, ByRef localU() As Double, _
+    ByRef totalFy As Double, ByRef totalMz As Double, _
+    ByRef bendingLoad As Double)
+    Dim i As Long, stickN As Long
+    Dim sumG As Double, sumG2 As Double
+    Dim sumDist As Double, sumGDist As Double
+    Dim fixedFy As Double, fixedG As Double
+    Dim a11 As Double, a12 As Double, a21 As Double, a22 As Double
+    Dim rhs1 As Double, rhs2 As Double, det As Double
+    Dim stickFactor As Double, elasticBase As Double
+    stickFactor = staticRatio * stripK
+    fixedFy = 0#: fixedG = 0#: stickN = 0
+    sumG = 0#: sumG2 = 0#: sumDist = 0#: sumGDist = 0#
+    For i = 1 To UBound(x)
+        If i <= nReleased Then
+            fixedFy = fixedFy + cap(i)
+            fixedG = fixedG + g(i) * cap(i)
+        Else
+            stickN = stickN + 1
+            sumG = sumG + g(i)
+            sumG2 = sumG2 + g(i) * g(i)
+            sumDist = sumDist + dist(i)
+            sumGDist = sumGDist + g(i) * dist(i)
+        End If
+    Next i
+    a11 = 1# + inverseTranslation * stickFactor * stickN
+    a12 = bendCompliance * stickFactor * sumG
+    a21 = inverseTranslation * stickFactor * sumG
+    a22 = 1# + bendCompliance * stickFactor * sumG2
+    rhs1 = fixedFy + stickFactor * sumDist * inputTangent
+    rhs2 = fixedG + stickFactor * sumGDist * inputTangent
+    det = a11 * a22 - a12 * a21
+    totalFy = (rhs1 * a22 - rhs2 * a12) / det
+    bendingLoad = (a11 * rhs2 - a21 * rhs1) / det
+    totalMz = 0#
+    For i = 1 To UBound(x)
+        localU(i) = inverseTranslation * totalFy + _
+            bendCompliance * g(i) * bendingLoad
+        If i <= nReleased Then
+            baseForce(i) = cap(i)
+            total(i) = cap(i)
+        Else
+            elasticBase = stripK * (dist(i) * inputTangent - localU(i))
+            baseForce(i) = elasticBase
+            total(i) = staticRatio * elasticBase
+        End If
+        totalMz = totalMz + x(i) * total(i)
+    Next i
+End Sub
+
+' Map a fixed branch to the external physical slip angle, including Mz
+' driven twist of the *total* bristle traction.
+Private Sub SC_AtBranch(ByVal alphaDeg As Double, _
+    ByVal nReleased As Long, ByVal staticRatio As Double, _
+    ByVal slipMultiplier As Double, ByVal TwistK As Double, _
+    ByVal bendCompliance As Double, ByVal inverseTranslation As Double, _
+    ByVal stripK As Double, ByRef x() As Double, _
+    ByRef dist() As Double, ByRef g() As Double, _
+    ByRef cap() As Double, ByRef total() As Double, _
+    ByRef baseForce() As Double, ByRef localU() As Double, _
+    ByRef totalFy As Double, ByRef totalMz As Double, _
+    ByRef bendingLoad As Double, ByRef actualInputTangent As Double)
+    Dim trialTotal() As Double
+    Dim trialBase() As Double
+    Dim trialU() As Double
+    Dim zeroFy As Double, zeroMz As Double, zeroG As Double
+    Dim oneFy As Double, oneMz As Double, oneG As Double
+    Dim targetTangent As Double, denominator As Double
+    ReDim trialTotal(1 To UBound(x))
+    ReDim trialBase(1 To UBound(x))
+    ReDim trialU(1 To UBound(x))
+    Call SC_Branch(0#, nReleased, staticRatio, bendCompliance, _
+        inverseTranslation, stripK, x, dist, g, cap, _
+        trialTotal, trialBase, trialU, zeroFy, zeroMz, zeroG)
+    Call SC_Branch(1#, nReleased, staticRatio, bendCompliance, _
+        inverseTranslation, stripK, x, dist, g, cap, _
+        trialTotal, trialBase, trialU, oneFy, oneMz, oneG)
+    targetTangent = Tan(alphaDeg * SC_PI / 180#) / slipMultiplier
+    denominator = 1# - (oneMz - zeroMz) / TwistK
+    actualInputTangent = (targetTangent + zeroMz / TwistK) / denominator
+    Call SC_Branch(actualInputTangent, nReleased, staticRatio, _
+        bendCompliance, inverseTranslation, stripK, x, dist, g, cap, _
+        total, baseForce, localU, totalFy, totalMz, bendingLoad)
+End Sub
+
+Private Sub SC_Events(ByVal staticRatio As Double, _
+    ByVal slipMultiplier As Double, ByVal TwistK As Double, _
+    ByVal bendCompliance As Double, ByVal inverseTranslation As Double, _
+    ByVal stripK As Double, ByRef x() As Double, _
+    ByRef dist() As Double, ByRef g() As Double, _
+    ByRef cap() As Double, ByRef eventAngles() As Double)
+    Dim i As Long, nextElement As Long
+    Dim force0() As Double, base0() As Double
+    Dim u0() As Double
+    Dim force1() As Double, base1() As Double
+    Dim u1() As Double
+    Dim fy0 As Double, mz0 As Double, gg0 As Double
+    Dim fy1 As Double, mz1 As Double, gg1 As Double
+    Dim thresholdTangent As Double, thresholdMz As Double
+    Dim externalTangent As Double, slope As Double
+    ReDim force0(1 To UBound(x))
+    ReDim base0(1 To UBound(x))
+    ReDim u0(1 To UBound(x))
+    ReDim force1(1 To UBound(x))
+    ReDim base1(1 To UBound(x))
+    ReDim u1(1 To UBound(x))
+    For i = 0 To UBound(x) - 1
+        nextElement = i + 1
+        Call SC_Branch(0#, i, staticRatio, bendCompliance, _
+            inverseTranslation, stripK, x, dist, g, cap, _
+            force0, base0, u0, fy0, mz0, gg0)
+        Call SC_Branch(1#, i, staticRatio, bendCompliance, _
+            inverseTranslation, stripK, x, dist, g, cap, _
+            force1, base1, u1, fy1, mz1, gg1)
+        slope = base1(nextElement) - base0(nextElement)
+        If slope <= 0# Then
+            eventAngles(nextElement) = 90#
+        Else
+            thresholdTangent = (cap(nextElement) - base0(nextElement)) / slope
+            thresholdMz = mz0 + (mz1 - mz0) * thresholdTangent
+            externalTangent = slipMultiplier * _
+                (thresholdTangent - thresholdMz / TwistK)
+            If externalTangent <= 0# Then
+                eventAngles(nextElement) = 0#
+            Else
+                eventAngles(nextElement) = Atn(externalTangent) * 180# / SC_PI
+            End If
+        End If
+    Next i
+End Sub
+
+Private Sub SC_Evaluate(ByVal alphaDeg As Double, _
+    ByVal staticRatio As Double, ByVal slipMultiplier As Double, _
+    ByVal TwistK As Double, ByVal bendCompliance As Double, _
+    ByVal inverseTranslation As Double, ByVal stripK As Double, _
+    ByRef x() As Double, ByRef dist() As Double, _
+    ByRef g() As Double, ByRef cap() As Double, _
+    ByRef eventAngles() As Double, ByRef total() As Double, _
+    ByRef baseForce() As Double, ByRef localU() As Double, _
+    ByRef totalFy As Double, ByRef totalMz As Double, _
+    ByRef bendingLoad As Double, ByRef inputTangent As Double, _
+    ByRef releasedCount As Long)
+    Dim i As Long
+    releasedCount = 0
+    For i = 1 To UBound(x)
+        If alphaDeg >= eventAngles(i) Then
+            releasedCount = i
+        Else
+            Exit For
+        End If
+    Next i
+    Call SC_AtBranch(alphaDeg, releasedCount, staticRatio, _
+        slipMultiplier, TwistK, bendCompliance, inverseTranslation, _
+        stripK, x, dist, g, cap, total, baseForce, localU, _
+        totalFy, totalMz, bendingLoad, inputTangent)
+End Sub
+
+Private Sub SC_Header(ByRef data() As Variant)
+    data(1, 1) = "Slip angle (deg)"
+    data(1, 2) = "Total lateral friction coefficient"
+    data(1, 3) = "Aligning moment magnitude (Nm)"
+    data(1, 4) = "Signed aligning moment (Nm)"
+    data(1, 5) = "Pneumatic trail magnitude (mm)"
+    data(1, 6) = "Sliding friction coefficient"
+    data(1, 7) = "Sticking friction coefficient"
+    data(1, 8) = "Additional static friction coefficient"
+    data(1, 9) = "Number of sliding bristles"
+    data(1, 10) = "Total lateral force (N)"
+    data(1, 11) = "Additional static lateral force (N)"
+    data(1, 12) = "Additional static signed Mz (Nm)"
+End Sub
+
+Private Sub SC_Write(ByRef data() As Variant, ByVal rowIndex As Long, _
+    ByVal alphaDeg As Double, ByVal Fz As Double, _
+    ByVal staticRatio As Double, ByVal slipMultiplier As Double, _
+    ByVal TwistK As Double, ByVal bendCompliance As Double, _
+    ByVal inverseTranslation As Double, ByVal stripK As Double, _
+    ByRef x() As Double, ByRef dist() As Double, ByRef g() As Double, _
+    ByRef cap() As Double, ByRef eventAngles() As Double)
+    Dim total() As Double, baseForce() As Double
+    Dim localU() As Double
+    Dim fY As Double, Mz As Double, bendingLoad As Double, inputTangent As Double
+    Dim slideFy As Double, stickFy As Double, extraFy As Double
+    Dim extraMz As Double, delta As Double, i As Long, nReleased As Long
+    ReDim total(1 To UBound(x))
+    ReDim baseForce(1 To UBound(x))
+    ReDim localU(1 To UBound(x))
+    Call SC_Evaluate(alphaDeg, staticRatio, slipMultiplier, TwistK, _
+        bendCompliance, inverseTranslation, stripK, x, dist, g, cap, _
+        eventAngles, total, baseForce, localU, fY, Mz, bendingLoad, inputTangent, nReleased)
+    For i = 1 To UBound(x)
+        If i <= nReleased Then
+            slideFy = slideFy + baseForce(i)
+        Else
+            stickFy = stickFy + baseForce(i)
+            delta = total(i) - baseForce(i)
+            extraFy = extraFy + delta
+            extraMz = extraMz + x(i) * delta
+        End If
+    Next i
+    data(rowIndex, 1) = alphaDeg
+    data(rowIndex, 2) = fY / Fz
+    data(rowIndex, 3) = Abs(Mz)
+    data(rowIndex, 4) = Mz
+    data(rowIndex, 5) = 0#
+    If Abs(fY) > 0.00000000001 Then
+        data(rowIndex, 5) = 1000# * Abs(Mz / fY)
+    End If
+    data(rowIndex, 6) = slideFy / Fz
+    data(rowIndex, 7) = stickFy / Fz
+    data(rowIndex, 8) = extraFy / Fz
+    data(rowIndex, 9) = nReleased
+    data(rowIndex, 10) = fY
+    data(rowIndex, 11) = extraFy
+    data(rowIndex, 12) = extraMz
+End Sub
+
+
+' Common preparation ensures every public function uses the same configured
+' bristles, transition angles and static-coupled carcass equations.
+Private Sub SC_Prepare(ByVal Fz As Double, ByVal a As Double, _
+    ByVal slidingMu As Double, ByVal bs As Double, _
+    ByVal lateralK As Double, ByVal TwistK As Double, _
+    ByVal BendK As Double, ByVal staticMu As Double, _
+    ByVal slipMultiplier As Double, ByVal bendFactor As Double, _
+    ByVal translationK As Double, ByRef x() As Double, _
+    ByRef dist() As Double, ByRef g() As Double, _
+    ByRef normalLoad() As Double, ByRef cap() As Double, _
+    ByRef eventAngles() As Double, ByRef stripK As Double, _
+    ByRef staticRatio As Double, ByRef actualMultiplier As Double, _
+    ByRef bendCompliance As Double, ByRef inverseTranslation As Double)
+    Call SC_Setup(Fz, a, slidingMu, bs, lateralK, x, dist, g, _
+        normalLoad, cap, stripK)
+    staticRatio = SC_Ratio(slidingMu, staticMu)
+    actualMultiplier = SC_Multiplier(slidingMu, staticMu, slipMultiplier)
+    bendCompliance = bendFactor / BendK
+    inverseTranslation = 0#
+    If translationK > 0# Then inverseTranslation = 1# / translationK
+    Call SC_Events(staticRatio, actualMultiplier, TwistK, _
+        bendCompliance, inverseTranslation, stripK, x, dist, g, _
+        cap, eventAngles)
+End Sub
+
+
+' ============================================================================
+' CAMBER: position-dependent, signed bristle deformation (experimental fit).
+' The pre-existing solver is used without modification when gamma or Ccam=0.
+' The new branch permits sliding from EITHER end, with either force sign.
+' Calibration: deltaCam(x) = -1.40*Ccam*(a^2-x^2)*sin(gamma)/(2*Re).
+' Not claimed to be the actual Wreckfest implementation.
+' ============================================================================
+
+Private Function SC_CamMakeModel(ByVal Fz As Double, ByVal a As Double, _
+    ByVal slideMu As Double, ByVal bs As Double, _
+    ByVal LatK As Double, ByVal TwistK As Double, _
+    ByVal BendK As Double, ByVal staticMu As Double, _
+    ByVal mult As Double, ByVal BendScale As Double, _
+    ByVal TransK As Double, ByVal Segments As Long, _
+    ByVal gammaDeg As Double, ByVal gammaK As Double, _
+    ByVal effR As Double, ByRef p As SC_CamModel) As Boolean
+    If Not SC_Valid(Fz, a, slideMu, bs, LatK, TwistK, BendK, _
+        staticMu, mult, BendScale, TransK, Segments) Then Exit Function
+    If Abs(gammaDeg) >= 89# Or gammaK < 0# Then Exit Function
+    If gammaDeg <> 0# And gammaK <> 0# And effR <= 0# Then Exit Function
+    p.verticalLoad = Fz
+    p.halfLength = a
+    p.slideMu = slideMu
+    p.bs = bs
+    p.LatK = LatK
+    p.TwistK = TwistK
+    p.BendK = BendK
+    p.staticMu = staticMu
+    p.slipMultiplier = mult
+    p.BendScale = BendScale
+    p.TransK = TransK
+    p.Segments = Segments
+    p.gammaDeg = gammaDeg
+    p.gammaK = gammaK
+    p.effR = effR
+    p.ratio = SC_Ratio(slideMu, staticMu)
+    p.actualMultiplier = SC_Multiplier(slideMu, staticMu, mult)
+    p.bendCompliance = BendScale / BendK
+    p.invTranslation = 0#
+    If TransK > 0# Then p.invTranslation = 1# / TransK
+    SC_CamMakeModel = True
+End Function
+
+' Linear force/moment equilibrium for a GIVEN signed release-state vector.
+' States: -1 = sliding negative, 0 = sticking, +1 = sliding positive.
+Private Sub SC_CamBranch(ByRef p As SC_CamModel, _
+    ByVal inputTangent As Double, ByRef state() As Long, _
+    ByRef x() As Double, ByRef dist() As Double, _
+    ByRef g() As Double, ByRef cap() As Double, _
+    ByRef camDisp() As Double, ByRef total() As Double, _
+    ByRef baseForce() As Double, ByRef localU() As Double, _
+    ByRef fY As Double, ByRef Mz As Double, ByRef bendLoad As Double)
+    Dim i As Long, countStick As Double, sumG As Double, sumG2 As Double
+    Dim rhsDist As Double, rhsGDist As Double
+    Dim fixedFy As Double, fixedG As Double, sf As Double
+    Dim a11 As Double, a12 As Double, a21 As Double, a22 As Double
+    Dim rhs1 As Double, rhs2 As Double, determinant As Double
+    sf = p.ratio * p.bs * p.LatK * (2# * p.halfLength / p.Segments)
+    fixedFy = 0#: fixedG = 0#: countStick = 0#
+    For i = 1 To p.Segments
+        If state(i) <> 0 Then
+            fixedFy = fixedFy + state(i) * cap(i)
+            fixedG = fixedG + g(i) * state(i) * cap(i)
+        Else
+            countStick = countStick + 1#
+            sumG = sumG + g(i)
+            sumG2 = sumG2 + g(i) * g(i)
+            rhsDist = rhsDist + dist(i) * inputTangent + camDisp(i)
+            rhsGDist = rhsGDist + g(i) * _
+                (dist(i) * inputTangent + camDisp(i))
+        End If
+    Next i
+    a11 = 1# + p.invTranslation * sf * countStick
+    a12 = p.bendCompliance * sf * sumG
+    a21 = p.invTranslation * sf * sumG
+    a22 = 1# + p.bendCompliance * sf * sumG2
+    rhs1 = fixedFy + sf * rhsDist
+    rhs2 = fixedG + sf * rhsGDist
+    determinant = a11 * a22 - a12 * a21
+    If Abs(determinant) < 1E-18 Then determinant = 1E-18
+    fY = (rhs1 * a22 - rhs2 * a12) / determinant
+    bendLoad = (a11 * rhs2 - a21 * rhs1) / determinant
+    Mz = 0#
+    For i = 1 To p.Segments
+        localU(i) = p.invTranslation * fY + _
+            p.bendCompliance * g(i) * bendLoad
+        If state(i) <> 0 Then
+            baseForce(i) = state(i) * cap(i)
+            total(i) = baseForce(i)
+        Else
+            baseForce(i) = p.bs * p.LatK * _
+                (2# * p.halfLength / p.Segments) * _
+                (dist(i) * inputTangent + camDisp(i) - localU(i))
+            total(i) = p.ratio * baseForce(i)
+        End If
+        Mz = Mz + x(i) * total(i)
+    Next i
+End Sub
+
+Private Sub SC_CamAtState(ByRef p As SC_CamModel, _
+    ByVal alphaDeg As Double, ByRef state() As Long, _
+    ByRef x() As Double, ByRef dist() As Double, _
+    ByRef g() As Double, ByRef cap() As Double, _
+    ByRef camDisp() As Double, ByRef total() As Double, _
+    ByRef baseForce() As Double, ByRef localU() As Double, _
+    ByRef fY As Double, ByRef Mz As Double, _
+    ByRef bendLoad As Double, ByRef inputTangent As Double)
+    Dim zeroFy As Double, zeroMz As Double, zeroB As Double
+    Dim oneFy As Double, oneMz As Double, oneB As Double
+    Dim denominator As Double, targetTangent As Double
+    Call SC_CamBranch(p, 0#, state, x, dist, g, cap, camDisp, _
+        total, baseForce, localU, zeroFy, zeroMz, zeroB)
+    Call SC_CamBranch(p, 1#, state, x, dist, g, cap, camDisp, _
+        total, baseForce, localU, oneFy, oneMz, oneB)
+    targetTangent = Tan(alphaDeg * SC_PI / 180#) / p.actualMultiplier
+    denominator = 1# - (oneMz - zeroMz) / p.TwistK
+    If Abs(denominator) < 0.000000000001 Then
+        If denominator < 0# Then
+            denominator = -0.000000000001
+        Else
+            denominator = 0.000000000001
+        End If
+    End If
+    inputTangent = (targetTangent + zeroMz / p.TwistK) / denominator
+    Call SC_CamBranch(p, inputTangent, state, x, dist, g, cap, _
+        camDisp, total, baseForce, localU, fY, Mz, bendLoad)
+End Sub
+
+' No fixed front-to-rear release order is assumed for nonzero camber.
+Private Sub SC_CamEvaluate(ByRef p As SC_CamModel, ByVal alphaDeg As Double, _
+    ByRef x() As Double, ByRef dist() As Double, _
+    ByRef g() As Double, ByRef normalLoad() As Double, _
+    ByRef cap() As Double, ByRef camDisp() As Double, _
+    ByRef total() As Double, ByRef baseForce() As Double, _
+    ByRef localU() As Double, ByRef netDisp() As Double, _
+    ByRef state() As Long, ByRef fY As Double, ByRef Mz As Double, _
+    ByRef bendLoad As Double, ByRef inputTangent As Double, _
+    ByRef releasedCount As Long)
+    Dim i As Long, attempt As Long, stripK As Double
+    Dim demand As Double, changed As Boolean
+    ReDim x(1 To p.Segments)
+    ReDim dist(1 To p.Segments)
+    ReDim g(1 To p.Segments)
+    ReDim normalLoad(1 To p.Segments)
+    ReDim cap(1 To p.Segments)
+    ReDim camDisp(1 To p.Segments)
+    ReDim total(1 To p.Segments)
+    ReDim baseForce(1 To p.Segments)
+    ReDim localU(1 To p.Segments)
+    ReDim netDisp(1 To p.Segments)
+    ReDim state(1 To p.Segments)
+    Call SC_Setup(p.verticalLoad, p.halfLength, p.slideMu, p.bs, _
+        p.LatK, x, dist, g, normalLoad, cap, stripK)
+    For i = 1 To p.Segments
+        camDisp(i) = -1.4 * p.gammaK * _
+            (p.halfLength * p.halfLength - x(i) * x(i)) * _
+            Sin(p.gammaDeg * SC_PI / 180#) / (2# * p.effR)
+    Next i
+    ' Monotone active-set release at each evaluated angle. Each bristle can
+    ' release independently in either sign. Static-ratio release can jump.
+    For attempt = 1 To p.Segments + 2
+        Call SC_CamAtState(p, alphaDeg, state, x, dist, g, cap, _
+            camDisp, total, baseForce, localU, fY, Mz, _
+            bendLoad, inputTangent)
+        changed = False
+        For i = 1 To p.Segments
+            If state(i) = 0 Then
+                demand = stripK * (dist(i) * inputTangent + _
+                    camDisp(i) - localU(i))
+                If Abs(demand) > cap(i) * (1# + 0.0000000001) Then
+                    If demand > 0# Then
+                        state(i) = 1
+                    Else
+                        state(i) = -1
+                    End If
+                    changed = True
+                End If
+            End If
+        Next i
+        If Not changed Then Exit For
+    Next attempt
+    Call SC_CamAtState(p, alphaDeg, state, x, dist, g, cap, _
+        camDisp, total, baseForce, localU, fY, Mz, _
+        bendLoad, inputTangent)
+    releasedCount = 0
+    For i = 1 To p.Segments
+        netDisp(i) = dist(i) * inputTangent + camDisp(i) - localU(i)
+        If state(i) <> 0 Then releasedCount = releasedCount + 1
+    Next i
+End Sub
+
+Private Sub SC_CamWrite(ByRef data() As Variant, ByVal rowIndex As Long, _
+    ByRef p As SC_CamModel, ByVal alphaDeg As Double)
+    Dim x() As Double, dist() As Double, g() As Double
+    Dim normalLoad() As Double, cap() As Double, camDisp() As Double
+    Dim total() As Double, baseForce() As Double, localU() As Double
+    Dim netDisp() As Double, state() As Long
+    Dim fY As Double, Mz As Double, bendLoad As Double, inputTangent As Double
+    Dim releasedCount As Long, i As Long
+    Dim slideFy As Double, stickFy As Double, extraFy As Double, extraMz As Double
+    Call SC_CamEvaluate(p, alphaDeg, x, dist, g, normalLoad, cap, _
+        camDisp, total, baseForce, localU, netDisp, state, fY, Mz, _
+        bendLoad, inputTangent, releasedCount)
+    For i = 1 To p.Segments
+        If state(i) <> 0 Then
+            slideFy = slideFy + baseForce(i)
+        Else
+            stickFy = stickFy + baseForce(i)
+            extraFy = extraFy + total(i) - baseForce(i)
+            extraMz = extraMz + x(i) * (total(i) - baseForce(i))
+        End If
+    Next i
+    data(rowIndex, 1) = alphaDeg
+    data(rowIndex, 2) = fY / p.verticalLoad
+    data(rowIndex, 3) = Abs(Mz)
+    data(rowIndex, 4) = Mz
+    data(rowIndex, 5) = 0#
+    If Abs(fY) > 0.00000000001 Then _
+        data(rowIndex, 5) = 1000# * Abs(Mz / fY)
+    data(rowIndex, 6) = slideFy / p.verticalLoad
+    data(rowIndex, 7) = stickFy / p.verticalLoad
+    data(rowIndex, 8) = extraFy / p.verticalLoad
+    data(rowIndex, 9) = releasedCount
+    data(rowIndex, 10) = fY
+    data(rowIndex, 11) = extraFy
+    data(rowIndex, 12) = extraMz
+End Sub
+
+Private Function SC_CamPoint(ByRef p As SC_CamModel, _
+    ByVal alphaDeg As Double) As Variant
+    Dim v(1 To 2, 1 To SC_NCOL) As Variant
+    Call SC_Header(v)
+    Call SC_CamWrite(v, 2, p, alphaDeg)
+    SC_CamPoint = v
+End Function
+
+Private Function SC_CamCurve(ByRef p As SC_CamModel, _
+    ByVal maxDeg As Double, ByVal stepDeg As Double, _
+    ByVal signedCurve As Boolean) As Variant
+    Dim v() As Variant, n As Long, extra As Long, i As Long, row As Long
+    Dim angle As Double, startAngle As Double, endAngle As Double
+    If maxDeg <= 0# Or maxDeg >= 89# Or stepDeg <= 0# Then
+        SC_CamCurve = CVErr(xlErrNum)
+        Exit Function
+    End If
+    startAngle = 0#
+    If signedCurve Then startAngle = -maxDeg
+    endAngle = maxDeg
+    n = CLng(Int((endAngle - startAngle) / stepDeg))
+    If n > 4000 Then
+        SC_CamCurve = CVErr(xlErrNum)
+        Exit Function
+    End If
+    extra = 0
+    If Abs(startAngle + n * stepDeg - endAngle) > 0.000000001 Then extra = 1
+    ReDim v(1 To n + 2 + extra, 1 To SC_NCOL)
+    Call SC_Header(v)
+    For i = 0 To n
+        angle = startAngle + i * stepDeg
+        Call SC_CamWrite(v, i + 2, p, angle)
+    Next i
+    If extra > 0 Then Call SC_CamWrite(v, n + 3, p, endAngle)
+    SC_CamCurve = v
+End Function
+
+Private Function SC_CamStateKey(ByRef state() As Long) As String
+    Dim i As Long, v As String
+    For i = LBound(state) To UBound(state)
+        Select Case state(i)
+            Case -1: v = v & "n"
+            Case 0: v = v & "s"
+            Case 1: v = v & "p"
+        End Select
+    Next i
+    SC_CamStateKey = v
+End Function
+
+Private Function SC_CamStateAt(ByRef p As SC_CamModel, _
+    ByVal alphaDeg As Double) As String
+    Dim x() As Double, dist() As Double, g() As Double
+    Dim normalLoad() As Double, cap() As Double, camDisp() As Double
+    Dim total() As Double, baseForce() As Double, localU() As Double
+    Dim netDisp() As Double, state() As Long
+    Dim fY As Double, Mz As Double, bend As Double, tt As Double
+    Dim released As Long
+    Call SC_CamEvaluate(p, alphaDeg, x, dist, g, normalLoad, cap, _
+        camDisp, total, baseForce, localU, netDisp, state, fY, Mz, _
+        bend, tt, released)
+    SC_CamStateAt = SC_CamStateKey(state)
+End Function
+
+Private Sub SC_CamAddAngle(ByRef values() As Double, _
+    ByRef count As Long, ByVal value As Double)
+    Dim i As Long, pos As Long
+    For i = 1 To count
+        If Abs(value - values(i)) < 0.000000000001 Then Exit Sub
+        If value < values(i) Then Exit For
+    Next i
+    pos = i
+    count = count + 1
+    ReDim Preserve values(1 To count)
+    For i = count To pos + 1 Step -1
+        values(i) = values(i - 1)
+    Next i
+    values(pos) = value
+End Sub
+
+' Search both slip directions; bisect each discrete branch change.
+Private Function SC_CamTransitions(ByRef p As SC_CamModel, _
+    ByVal maxDeg As Double) As Variant
+    Dim values() As Double, v() As Variant
+    Dim i As Long, scans As Long, count As Long, stepDeg As Double
+    Dim leftDeg As Double, rightDeg As Double, midDeg As Double
+    Dim leftKey As String, rightKey As String, midKey As String
+    Dim epsilon As Double, k As Long, nextAngle As Double
+    Dim aLeft As Double, aRight As Double, candidateKey As String
+    Dim innerEvent As Long
+    If maxDeg <= 0# Or maxDeg >= 89# Then
+        SC_CamTransitions = CVErr(xlErrNum)
+        Exit Function
+    End If
+    count = 0
+    ReDim values(1 To 1)
+    Call SC_CamAddAngle(values, count, -maxDeg)
+    Call SC_CamAddAngle(values, count, 0#)
+    Call SC_CamAddAngle(values, count, maxDeg)
+    scans = 80 + 32 * p.Segments
+    If scans > 1200 Then scans = 1200
+    stepDeg = 2# / scans
+    leftDeg = -maxDeg
+    leftKey = SC_CamStateAt(p, leftDeg)
+    epsilon = 0.0000001
+    For i = 1 To scans
+        rightDeg = -1# + i * stepDeg
+        rightDeg = Sgn(rightDeg) * maxDeg * rightDeg * rightDeg
+        rightKey = SC_CamStateAt(p, rightDeg)
+        If rightKey <> leftKey Then
+            ' More than one bristle may change inside a single scan step.
+            ' Isolate each successive change rather than keeping only one.
+            aLeft = leftDeg
+            candidateKey = leftKey
+            For innerEvent = 1 To 2 * p.Segments + 2
+                If candidateKey = rightKey Then Exit For
+                aRight = rightDeg
+                For k = 1 To 35
+                    midDeg = (aLeft + aRight) / 2#
+                    midKey = SC_CamStateAt(p, midDeg)
+                    If midKey = candidateKey Then
+                        aLeft = midDeg
+                    Else
+                        aRight = midDeg
+                    End If
+                Next k
+                midDeg = (aLeft + aRight) / 2#
+                If midDeg - epsilon > -maxDeg Then _
+                    Call SC_CamAddAngle(values, count, midDeg - epsilon)
+                If midDeg + epsilon < maxDeg Then _
+                    Call SC_CamAddAngle(values, count, midDeg + epsilon)
+                nextAngle = midDeg + epsilon
+                If nextAngle >= rightDeg Then Exit For
+                candidateKey = SC_CamStateAt(p, nextAngle)
+                aLeft = nextAngle
+            Next innerEvent
+        End If
+        leftDeg = rightDeg
+        leftKey = rightKey
+    Next i
+    ReDim v(1 To count + 1, 1 To SC_NCOL)
+    Call SC_Header(v)
+    For i = 1 To count
+        Call SC_CamWrite(v, i + 1, p, values(i))
+    Next i
+    SC_CamTransitions = v
+End Function
+
+Private Function SC_CamDetail(ByRef p As SC_CamModel, _
+    ByVal alphaDeg As Double) As Variant
+    Dim v() As Variant, i As Long
+    Dim x() As Double, dist() As Double, g() As Double
+    Dim normalLoad() As Double, cap() As Double, camDisp() As Double
+    Dim total() As Double, baseForce() As Double, localU() As Double
+    Dim netDisp() As Double, state() As Long
+    Dim fY As Double, Mz As Double, bendLoad As Double, inputTangent As Double
+    Dim releasedCount As Long, extraF As Double
+    Call SC_CamEvaluate(p, alphaDeg, x, dist, g, normalLoad, cap, _
+        camDisp, total, baseForce, localU, netDisp, state, fY, Mz, _
+        bendLoad, inputTangent, releasedCount)
+    ReDim v(1 To p.Segments + 1, 1 To 16)
+    v(1, 1) = "Bristle index (rear to front)"
+    v(1, 2) = "Position x (m)"
+    v(1, 3) = "Normal load (N)"
+    v(1, 4) = "Slide limit (N)"
+    v(1, 5) = "Ideal deflection including camber (mm)"
+    v(1, 6) = "Carcass deflection (mm)"
+    v(1, 7) = "Net deflection (mm)"
+    v(1, 8) = "Lateral force (N)"
+    v(1, 9) = "Mz contribution (Nm)"
+    v(1, 10) = "State: slide=1, stick=0, inactive=-1"
+    v(1, 11) = "Bending basis (m)"
+    v(1, 12) = "Generalized bending load (Nm)"
+    v(1, 13) = "Additional static bristle force (N)"
+    v(1, 14) = "Total bristle lateral force (N)"
+    v(1, 15) = "Additional static Mz (Nm)"
+    v(1, 16) = "Total signed bristle Mz (Nm)"
+    For i = 1 To p.Segments
+        extraF = total(i) - baseForce(i)
+        v(i + 1, 1) = i
+        v(i + 1, 2) = x(i)
+        v(i + 1, 3) = normalLoad(i)
+        v(i + 1, 4) = cap(i)
+        v(i + 1, 5) = 1000# * (dist(i) * inputTangent + camDisp(i))
+        v(i + 1, 6) = 1000# * localU(i)
+        v(i + 1, 7) = 1000# * netDisp(i)
+        v(i + 1, 8) = baseForce(i)
+        v(i + 1, 9) = x(i) * baseForce(i)
+        v(i + 1, 10) = Abs(state(i))
+        v(i + 1, 11) = g(i)
+        v(i + 1, 12) = g(i) * baseForce(i)
+        v(i + 1, 13) = extraF
+        v(i + 1, 14) = total(i)
+        v(i + 1, 15) = x(i) * extraF
+        v(i + 1, 16) = x(i) * total(i)
+    Next i
+    SC_CamDetail = v
+End Function
+
+' Signed curve exposes camber thrust and asymmetry. Retains 12 columns.
+Public Function LatPolyMzTwStaticCamberSignedCurve( _
+    ByVal Fz As Double, ByVal a As Double, _
+    ByVal LatSlidingFriction As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LateralCarcassStiffness As Double, _
+    ByVal TwistCarcassStiffness As Double, _
+    ByVal BendCarcassStiffness As Double, _
+    ByVal LatStaticFriction As Double, _
+    ByVal LatStaticSlipMultiplier As Double, _
+    ByVal LatBendComplianceScale As Double, _
+    ByVal CamberDeg As Double, ByVal StiffnessCamber As Double, _
+    ByVal EffectiveRadius As Double, _
+    Optional ByVal MaxSlipAngleDeg As Double = 8#, _
+    Optional ByVal AngleStepDeg As Double = 0.05, _
+    Optional ByVal TranslationStiffness As Double = 0#, _
+    Optional ByVal SegmentCount As Long = 8) As Variant
+    Dim p As SC_CamModel
+    Dim n As Long, extra As Long, k As Long, angle As Double
+    Dim v() As Variant, pt As Variant, j As Long
+    If Not SC_CamMakeModel(Fz, a, LatSlidingFriction, _
+        BristleStiffnessScale, LateralCarcassStiffness, _
+        TwistCarcassStiffness, BendCarcassStiffness, _
+        LatStaticFriction, LatStaticSlipMultiplier, _
+        LatBendComplianceScale, TranslationStiffness, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius, p) Then
+        LatPolyMzTwStaticCamberSignedCurve = CVErr(xlErrNum)
+        Exit Function
+    End If
+    If CamberDeg = 0# Or StiffnessCamber = 0# Then
+        ' Old point UDF is used so the signed result is odd at zero camber.
+        If MaxSlipAngleDeg <= 0# Or AngleStepDeg <= 0# Then
+            LatPolyMzTwStaticCamberSignedCurve = CVErr(xlErrNum)
+            Exit Function
+        End If
+        n = CLng(Int(2# * MaxSlipAngleDeg / AngleStepDeg))
+        If n > 4000 Then
+            LatPolyMzTwStaticCamberSignedCurve = CVErr(xlErrNum)
+            Exit Function
+        End If
+        extra = 0
+        If Abs(n * AngleStepDeg - 2# * MaxSlipAngleDeg) > 0.000000001 Then extra = 1
+        ReDim v(1 To n + 2 + extra, 1 To SC_NCOL)
+        Call SC_Header(v)
+        For k = 0 To n + extra
+            angle = -MaxSlipAngleDeg + k * AngleStepDeg
+            If k = n + extra Then angle = MaxSlipAngleDeg
+            pt = LatPolyMzTwStaticPoint(Fz, a, LatSlidingFriction, angle, _
+                BristleStiffnessScale, LateralCarcassStiffness, _
+                TwistCarcassStiffness, BendCarcassStiffness, LatStaticFriction, _
+                LatStaticSlipMultiplier, LatBendComplianceScale, _
+                TranslationStiffness, SegmentCount)
+            For j = 1 To SC_NCOL
+                v(k + 2, j) = pt(2, j)
+            Next j
+        Next k
+        LatPolyMzTwStaticCamberSignedCurve = v
+    Else
+        LatPolyMzTwStaticCamberSignedCurve = _
+            SC_CamCurve(p, MaxSlipAngleDeg, AngleStepDeg, True)
+    End If
+End Function
+
+' Single-angle result; preserves the former 2x12 table.
+Public Function LatPolyMzTwStaticPoint( _
+    ByVal Fz As Double, ByVal a As Double, _
+    ByVal LatSlidingFriction As Double, ByVal LatSlipAngleDeg As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LateralCarcassStiffness As Double, _
+    ByVal TwistCarcassStiffness As Double, _
+    ByVal BendCarcassStiffness As Double, _
+    ByVal LatStaticFriction As Double, _
+    ByVal LatStaticSlipMultiplier As Double, _
+    ByVal LatBendComplianceScale As Double, _
+    Optional ByVal TranslationStiffness As Double = 0#, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+    Dim camModel As SC_CamModel
+    Dim outputData(1 To 2, 1 To SC_NCOL) As Variant
+    Dim x() As Double, dist() As Double
+    Dim g() As Double, normalLoad() As Double
+    Dim cap() As Double, eventAngles() As Double
+    Dim stripK As Double, h As Double, mult As Double
+    Dim bc As Double, it As Double
+    If CamberDeg <> 0# And StiffnessCamber <> 0# Then
+        If Not SC_CamMakeModel(Fz, a, LatSlidingFriction, _
+            BristleStiffnessScale, LateralCarcassStiffness, _
+            TwistCarcassStiffness, BendCarcassStiffness, _
+            LatStaticFriction, LatStaticSlipMultiplier, _
+            LatBendComplianceScale, TranslationStiffness, SegmentCount, _
+            CamberDeg, StiffnessCamber, EffectiveRadius, camModel) Then
+            LatPolyMzTwStaticPoint = CVErr(xlErrNum)
+        Else
+            LatPolyMzTwStaticPoint = SC_CamPoint(camModel, LatSlipAngleDeg)
+        End If
+        Exit Function
+    End If
+    If Not SC_Valid(Fz, a, LatSlidingFriction, BristleStiffnessScale, _
+        LateralCarcassStiffness, TwistCarcassStiffness, _
+        BendCarcassStiffness, LatStaticFriction, LatStaticSlipMultiplier, _
+        LatBendComplianceScale, TranslationStiffness, SegmentCount) Or _
+        Abs(LatSlipAngleDeg) >= 89# Then
+        LatPolyMzTwStaticPoint = CVErr(xlErrNum)
+        Exit Function
+    End If
+    ReDim x(1 To SegmentCount)
+    ReDim dist(1 To SegmentCount)
+    ReDim g(1 To SegmentCount)
+    ReDim normalLoad(1 To SegmentCount)
+    ReDim cap(1 To SegmentCount)
+    ReDim eventAngles(1 To SegmentCount)
+    Call SC_Prepare(Fz, a, LatSlidingFriction, BristleStiffnessScale, _
+        LateralCarcassStiffness, TwistCarcassStiffness, _
+        BendCarcassStiffness, LatStaticFriction, LatStaticSlipMultiplier, _
+        LatBendComplianceScale, TranslationStiffness, x, dist, g, _
+        normalLoad, cap, eventAngles, stripK, h, mult, bc, it)
+    Call SC_Header(outputData)
+    Call SC_Write(outputData, 2, Abs(LatSlipAngleDeg), Fz, h, mult, _
+        TwistCarcassStiffness, bc, it, stripK, x, dist, g, cap, eventAngles)
+    If LatSlipAngleDeg < 0# Then
+        outputData(2, 1) = LatSlipAngleDeg
+        outputData(2, 2) = -CDbl(outputData(2, 2))
+        outputData(2, 4) = -CDbl(outputData(2, 4))
+        outputData(2, 6) = -CDbl(outputData(2, 6))
+        outputData(2, 7) = -CDbl(outputData(2, 7))
+        outputData(2, 8) = -CDbl(outputData(2, 8))
+        outputData(2, 10) = -CDbl(outputData(2, 10))
+        outputData(2, 11) = -CDbl(outputData(2, 11))
+        outputData(2, 12) = -CDbl(outputData(2, 12))
+    End If
+    LatPolyMzTwStaticPoint = outputData
+End Function
+
+' Full plotted curve, 12 columns; default 0 to 8 degrees in 0.05 steps.
+Public Function LatPolyMzTwStaticCurve( _
+    ByVal Fz As Double, ByVal a As Double, _
+    ByVal LatSlidingFriction As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LateralCarcassStiffness As Double, _
+    ByVal TwistCarcassStiffness As Double, _
+    ByVal BendCarcassStiffness As Double, _
+    ByVal LatStaticFriction As Double, _
+    ByVal LatStaticSlipMultiplier As Double, _
+    ByVal LatBendComplianceScale As Double, _
+    Optional ByVal MaxSlipAngleDeg As Double = 8#, _
+    Optional ByVal AngleStepDeg As Double = 0.05, _
+    Optional ByVal TranslationStiffness As Double = 0#, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+    Dim camModel As SC_CamModel
+    Dim outputData() As Variant
+    Dim x() As Double, dist() As Double
+    Dim g() As Double, normalLoad() As Double
+    Dim cap() As Double, eventAngles() As Double
+    Dim stripK As Double, h As Double, mult As Double
+    Dim bc As Double, it As Double
+    Dim numberSteps As Long, i As Long, extraRows As Long
+    If CamberDeg <> 0# And StiffnessCamber <> 0# Then
+        If Not SC_CamMakeModel(Fz, a, LatSlidingFriction, _
+            BristleStiffnessScale, LateralCarcassStiffness, _
+            TwistCarcassStiffness, BendCarcassStiffness, _
+            LatStaticFriction, LatStaticSlipMultiplier, _
+            LatBendComplianceScale, TranslationStiffness, SegmentCount, _
+            CamberDeg, StiffnessCamber, EffectiveRadius, camModel) Then
+            LatPolyMzTwStaticCurve = CVErr(xlErrNum)
+        Else
+            LatPolyMzTwStaticCurve = SC_CamCurve(camModel, MaxSlipAngleDeg, AngleStepDeg, False)
+        End If
+        Exit Function
+    End If
+    If Not SC_Valid(Fz, a, LatSlidingFriction, BristleStiffnessScale, _
+        LateralCarcassStiffness, TwistCarcassStiffness, _
+        BendCarcassStiffness, LatStaticFriction, LatStaticSlipMultiplier, _
+        LatBendComplianceScale, TranslationStiffness, SegmentCount) Or _
+        MaxSlipAngleDeg <= 0# Or MaxSlipAngleDeg >= 89# Or AngleStepDeg <= 0# Then
+        LatPolyMzTwStaticCurve = CVErr(xlErrNum)
+        Exit Function
+    End If
+    numberSteps = CLng(Int(MaxSlipAngleDeg / AngleStepDeg))
+    If numberSteps > 4000 Then
+        LatPolyMzTwStaticCurve = CVErr(xlErrNum)
+        Exit Function
+    End If
+    extraRows = 0
+    If Abs(numberSteps * AngleStepDeg - MaxSlipAngleDeg) > 0.000000001 Then
+        extraRows = 1
+    End If
+    ReDim outputData(1 To numberSteps + 2 + extraRows, 1 To SC_NCOL)
+    ReDim x(1 To SegmentCount)
+    ReDim dist(1 To SegmentCount)
+    ReDim g(1 To SegmentCount)
+    ReDim normalLoad(1 To SegmentCount)
+    ReDim cap(1 To SegmentCount)
+    ReDim eventAngles(1 To SegmentCount)
+    Call SC_Prepare(Fz, a, LatSlidingFriction, BristleStiffnessScale, _
+        LateralCarcassStiffness, TwistCarcassStiffness, _
+        BendCarcassStiffness, LatStaticFriction, LatStaticSlipMultiplier, _
+        LatBendComplianceScale, TranslationStiffness, x, dist, g, _
+        normalLoad, cap, eventAngles, stripK, h, mult, bc, it)
+    Call SC_Header(outputData)
+    For i = 0 To numberSteps
+        Call SC_Write(outputData, i + 2, i * AngleStepDeg, Fz, h, _
+            mult, TwistCarcassStiffness, bc, it, stripK, x, dist, g, _
+            cap, eventAngles)
+    Next i
+    If extraRows = 1 Then
+        Call SC_Write(outputData, numberSteps + 3, MaxSlipAngleDeg, Fz, _
+            h, mult, TwistCarcassStiffness, bc, it, stripK, x, dist, _
+            g, cap, eventAngles)
+    End If
+    LatPolyMzTwStaticCurve = outputData
+End Function
+
+' Sparse chart: SegmentCount physical bristles with optional plotted endpoint.
+' Default maximum is 45 degrees (Wreckfest slip-angle limit).
+' With all events below the endpoint: 2*SegmentCount+3 rows including headers.
+' If endpoint falls before full sliding, show only events within the range.
+' Existing argument order is unchanged; MaxSlipAngleDeg is appended last.
+Public Function LatPolyMzTwStaticTransitions( _
+    ByVal Fz As Double, ByVal a As Double, _
+    ByVal LatSlidingFriction As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LateralCarcassStiffness As Double, _
+    ByVal TwistCarcassStiffness As Double, _
+    ByVal BendCarcassStiffness As Double, _
+    ByVal LatStaticFriction As Double, _
+    ByVal LatStaticSlipMultiplier As Double, _
+    ByVal LatBendComplianceScale As Double, _
+    Optional ByVal TranslationStiffness As Double = 0#, _
+    Optional ByVal MaxSlipAngleDeg As Double = 45#, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+    Dim camModel As SC_CamModel
+    Dim outputData() As Variant
+    Dim x() As Double, dist() As Double
+    Dim g() As Double, normalLoad() As Double
+    Dim cap() As Double, eventAngles() As Double
+    Dim stripK As Double, h As Double, mult As Double
+    Dim bc As Double, it As Double, i As Long, activeEvents As Long
+    Dim angleEpsilon As Double, beforeAngle As Double, afterAngle As Double
+    If CamberDeg <> 0# And StiffnessCamber <> 0# Then
+        If Not SC_CamMakeModel(Fz, a, LatSlidingFriction, _
+            BristleStiffnessScale, LateralCarcassStiffness, _
+            TwistCarcassStiffness, BendCarcassStiffness, _
+            LatStaticFriction, LatStaticSlipMultiplier, _
+            LatBendComplianceScale, TranslationStiffness, SegmentCount, _
+            CamberDeg, StiffnessCamber, EffectiveRadius, camModel) Then
+            LatPolyMzTwStaticTransitions = CVErr(xlErrNum)
+        Else
+            LatPolyMzTwStaticTransitions = SC_CamTransitions(camModel, MaxSlipAngleDeg)
+        End If
+        Exit Function
+    End If
+    If Not SC_Valid(Fz, a, LatSlidingFriction, BristleStiffnessScale, _
+        LateralCarcassStiffness, TwistCarcassStiffness, _
+        BendCarcassStiffness, LatStaticFriction, LatStaticSlipMultiplier, _
+        LatBendComplianceScale, TranslationStiffness, SegmentCount) Or _
+        MaxSlipAngleDeg <= 0# Or MaxSlipAngleDeg >= 89# Then
+        LatPolyMzTwStaticTransitions = CVErr(xlErrNum)
+        Exit Function
+    End If
+    ReDim x(1 To SegmentCount)
+    ReDim dist(1 To SegmentCount)
+    ReDim g(1 To SegmentCount)
+    ReDim normalLoad(1 To SegmentCount)
+    ReDim cap(1 To SegmentCount)
+    ReDim eventAngles(1 To SegmentCount)
+    Call SC_Prepare(Fz, a, LatSlidingFriction, BristleStiffnessScale, _
+        LateralCarcassStiffness, TwistCarcassStiffness, _
+        BendCarcassStiffness, LatStaticFriction, LatStaticSlipMultiplier, _
+        LatBendComplianceScale, TranslationStiffness, x, dist, g, _
+        normalLoad, cap, eventAngles, stripK, h, mult, bc, it)
+
+    activeEvents = 0
+    For i = 1 To UBound(x)
+        If eventAngles(i) >= MaxSlipAngleDeg Then Exit For
+        activeEvents = activeEvents + 1
+    Next i
+    ' Header + origin + before/after for each event + exact endpoint.
+    ReDim outputData(1 To 2 * activeEvents + 3, 1 To SC_NCOL)
+    Call SC_Header(outputData)
+    Call SC_Write(outputData, 2, 0#, Fz, h, mult, _
+        TwistCarcassStiffness, bc, it, stripK, x, dist, g, cap, eventAngles)
+    For i = 1 To activeEvents
+        angleEpsilon = 0.0000001
+        If i = 1 Then
+            If eventAngles(i) / 4# < angleEpsilon Then
+                angleEpsilon = eventAngles(i) / 4#
+            End If
+        Else
+            If (eventAngles(i) - eventAngles(i - 1)) / 4# < angleEpsilon Then
+                angleEpsilon = (eventAngles(i) - eventAngles(i - 1)) / 4#
+            End If
+        End If
+        If angleEpsilon <= 0# Then angleEpsilon = 0.000000001
+        beforeAngle = eventAngles(i) - angleEpsilon
+        afterAngle = eventAngles(i) + angleEpsilon
+        If beforeAngle < 0# Then beforeAngle = 0#
+        If afterAngle > MaxSlipAngleDeg Then afterAngle = MaxSlipAngleDeg
+        Call SC_Write(outputData, 2 * i + 1, beforeAngle, Fz, h, mult, _
+            TwistCarcassStiffness, bc, it, stripK, x, dist, g, cap, eventAngles)
+        Call SC_Write(outputData, 2 * i + 2, afterAngle, Fz, h, mult, _
+            TwistCarcassStiffness, bc, it, stripK, x, dist, g, cap, eventAngles)
+    Next i
+    ' Plateau endpoint is user-selected, independent of bristle count.
+    Call SC_Write(outputData, 2 * activeEvents + 3, MaxSlipAngleDeg, _
+        Fz, h, mult, TwistCarcassStiffness, bc, it, stripK, x, dist, _
+        g, cap, eventAngles)
+    LatPolyMzTwStaticTransitions = outputData
+End Function
+
+' Same element-detail columns as former Module22; SegmentCount+1 rows.
+' A..L match Module20; M..P are the extra-static diagnostics.
+Public Function LatPolyMzTwStaticElementDetail( _
+    ByVal Fz As Double, ByVal a As Double, _
+    ByVal LatSlidingFriction As Double, ByVal LatSlipAngleDeg As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LateralCarcassStiffness As Double, _
+    ByVal TwistCarcassStiffness As Double, _
+    ByVal BendCarcassStiffness As Double, _
+    ByVal LatStaticFriction As Double, _
+    ByVal LatStaticSlipMultiplier As Double, _
+    ByVal LatBendComplianceScale As Double, _
+    Optional ByVal TranslationStiffness As Double = 0#, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+    Dim camModel As SC_CamModel
+    Dim result() As Variant
+    Dim x() As Double, dist() As Double
+    Dim g() As Double, normalLoad() As Double
+    Dim cap() As Double, eventAngles() As Double
+    Dim total() As Double, baseForce() As Double
+    Dim localU() As Double
+    Dim stripK As Double, h As Double, mult As Double
+    Dim bc As Double, it As Double, fY As Double, Mz As Double
+    Dim bendingLoad As Double, inputTangent As Double
+    Dim i As Long, releasedCount As Long, directionSign As Double
+    Dim extraF As Double, netDisp As Double
+    If CamberDeg <> 0# And StiffnessCamber <> 0# Then
+        If Not SC_CamMakeModel(Fz, a, LatSlidingFriction, _
+            BristleStiffnessScale, LateralCarcassStiffness, _
+            TwistCarcassStiffness, BendCarcassStiffness, _
+            LatStaticFriction, LatStaticSlipMultiplier, _
+            LatBendComplianceScale, TranslationStiffness, SegmentCount, _
+            CamberDeg, StiffnessCamber, EffectiveRadius, camModel) Then
+            LatPolyMzTwStaticElementDetail = CVErr(xlErrNum)
+        Else
+            LatPolyMzTwStaticElementDetail = SC_CamDetail(camModel, LatSlipAngleDeg)
+        End If
+        Exit Function
+    End If
+    If Not SC_Valid(Fz, a, LatSlidingFriction, BristleStiffnessScale, _
+        LateralCarcassStiffness, TwistCarcassStiffness, _
+        BendCarcassStiffness, LatStaticFriction, LatStaticSlipMultiplier, _
+        LatBendComplianceScale, TranslationStiffness, SegmentCount) Or _
+        Abs(LatSlipAngleDeg) >= 89# Then
+        LatPolyMzTwStaticElementDetail = CVErr(xlErrNum)
+        Exit Function
+    End If
+    ReDim x(1 To SegmentCount)
+    ReDim dist(1 To SegmentCount)
+    ReDim g(1 To SegmentCount)
+    ReDim normalLoad(1 To SegmentCount)
+    ReDim cap(1 To SegmentCount)
+    ReDim eventAngles(1 To SegmentCount)
+    ReDim total(1 To SegmentCount)
+    ReDim baseForce(1 To SegmentCount)
+    ReDim localU(1 To SegmentCount)
+    Call SC_Prepare(Fz, a, LatSlidingFriction, BristleStiffnessScale, _
+        LateralCarcassStiffness, TwistCarcassStiffness, _
+        BendCarcassStiffness, LatStaticFriction, LatStaticSlipMultiplier, _
+        LatBendComplianceScale, TranslationStiffness, x, dist, g, _
+        normalLoad, cap, eventAngles, stripK, h, mult, bc, it)
+    ReDim result(1 To SegmentCount + 1, 1 To 16)
+    Call SC_Evaluate(Abs(LatSlipAngleDeg), h, mult, TwistCarcassStiffness, _
+        bc, it, stripK, x, dist, g, cap, eventAngles, total, baseForce, _
+        localU, fY, Mz, bendingLoad, inputTangent, releasedCount)
+    directionSign = 1#
+    If LatSlipAngleDeg < 0# Then directionSign = -1#
+    result(1, 1) = "Bristle index (rear to front)"
+    result(1, 2) = "Position x (m)"
+    result(1, 3) = "Normal load (N)"
+    result(1, 4) = "Slide limit (N)"
+    result(1, 5) = "Ideal deflection (mm)"
+    result(1, 6) = "Carcass deflection (mm)"
+    result(1, 7) = "Net deflection (mm)"
+    result(1, 8) = "Lateral force (N)"
+    result(1, 9) = "Mz contribution (Nm)"
+    result(1, 10) = "State: slide=1, stick=0, inactive=-1"
+    result(1, 11) = "Bending basis (m)"
+    result(1, 12) = "Generalized bending load (Nm)"
+    result(1, 13) = "Additional static bristle force (N)"
+    result(1, 14) = "Total bristle lateral force (N)"
+    result(1, 15) = "Additional static Mz (Nm)"
+    result(1, 16) = "Total signed Mz (Nm)"
+    For i = 1 To UBound(x)
+        netDisp = dist(i) * inputTangent - localU(i)
+        extraF = total(i) - baseForce(i)
+        result(i + 1, 1) = i
+        result(i + 1, 2) = x(i)
+        result(i + 1, 3) = normalLoad(i)
+        result(i + 1, 4) = cap(i)
+        result(i + 1, 5) = directionSign * 1000# * dist(i) * inputTangent
+        result(i + 1, 6) = directionSign * 1000# * localU(i)
+        result(i + 1, 7) = directionSign * 1000# * netDisp
+        result(i + 1, 8) = directionSign * baseForce(i)
+        result(i + 1, 9) = directionSign * x(i) * baseForce(i)
+        If i <= releasedCount Then
+            result(i + 1, 10) = 1
+        Else
+            result(i + 1, 10) = 0
+        End If
+        result(i + 1, 11) = g(i)
+        result(i + 1, 12) = directionSign * g(i) * baseForce(i)
+        result(i + 1, 13) = directionSign * extraF
+        result(i + 1, 14) = directionSign * total(i)
+        result(i + 1, 15) = directionSign * x(i) * extraF
+        result(i + 1, 16) = directionSign * x(i) * total(i)
+    Next i
+    LatPolyMzTwStaticElementDetail = result
+End Function
+
+' 2*SegmentCount+3 rows, 16 columns; previous chart columns retained.
+Public Function LatPolyMzTwStaticContactPatch( _
+    ByVal Fz As Double, ByVal a As Double, _
+    ByVal LatSlidingFriction As Double, ByVal LatSlipAngleDeg As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LateralCarcassStiffness As Double, _
+    ByVal TwistCarcassStiffness As Double, _
+    ByVal BendCarcassStiffness As Double, _
+    ByVal LatStaticFriction As Double, _
+    ByVal LatStaticSlipMultiplier As Double, _
+    ByVal LatBendComplianceScale As Double, _
+    Optional ByVal TranslationStiffness As Double = 0#, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+    Dim detail As Variant, result() As Variant
+    Dim density() As Double
+    Dim i As Long, j As Long, rowLeft As Long
+    Dim dx As Double, positionX As Double, capValue As Double
+    Dim baseF As Double, extraF As Double, totalF As Double
+    Dim elementState As Long, trialDensity As Double
+    Dim extraFactor As Double, largestCap As Double
+    detail = LatPolyMzTwStaticElementDetail(Fz, a, LatSlidingFriction, _
+        LatSlipAngleDeg, BristleStiffnessScale, LateralCarcassStiffness, _
+        TwistCarcassStiffness, BendCarcassStiffness, LatStaticFriction, _
+        LatStaticSlipMultiplier, LatBendComplianceScale, TranslationStiffness, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius)
+    If IsError(detail) Then
+        LatPolyMzTwStaticContactPatch = detail
+        Exit Function
+    End If
+    ReDim result(1 To 2 * SegmentCount + 3, 1 To 16)
+    ReDim density(1 To SegmentCount, 1 To 15)
+    result(1, 1) = "Contact position x (m)"
+    result(1, 2) = "Sliding force limit (N/m)"
+    result(1, 3) = "Elastic force demand (N/m)"
+    result(1, 4) = "Sliding force (N/m)"
+    result(1, 5) = "Sticking force (N/m)"
+    result(1, 6) = "Additional static force (N/m)"
+    result(1, 7) = "Total lateral force (N/m)"
+    result(1, 8) = "Additional static force limit (N/m)"
+    result(1, 9) = "Total static force limit (N/m)"
+    result(1, 10) = "Total elastic force demand (N/m)"
+    result(1, 11) = "Signed Mz density (Nm/m)"
+    result(1, 12) = "Normal load density (N/m)"
+    result(1, 13) = "Carcass displacement (mm)"
+    result(1, 14) = "Net bristle deflection (mm)"
+    result(1, 15) = "Total bristle lateral force (N)"
+    result(1, 16) = "Total signed bristle Mz (Nm)"
+    extraFactor = 0#
+    If LatSlidingFriction > 0# And LatStaticFriction > LatSlidingFriction Then
+        extraFactor = LatStaticFriction / LatSlidingFriction - 1#
+    End If
+    dx = 2# * a / SegmentCount
+    For i = 1 To SegmentCount
+        elementState = CLng(detail(i + 1, 10))
+        positionX = CDbl(detail(i + 1, 2))
+        capValue = CDbl(detail(i + 1, 4)) / dx
+        baseF = CDbl(detail(i + 1, 8))
+        extraF = CDbl(detail(i + 1, 13))
+        totalF = baseF + extraF
+        trialDensity = BristleStiffnessScale * LateralCarcassStiffness * _
+            CDbl(detail(i + 1, 7)) / 1000#
+        density(i, 1) = capValue
+        density(i, 2) = trialDensity
+        density(i, 3) = 0#
+        density(i, 4) = 0#
+        If elementState = 1 Then
+            density(i, 3) = baseF / dx
+        Else
+            density(i, 4) = baseF / dx
+        End If
+        density(i, 5) = extraF / dx
+        density(i, 6) = totalF / dx
+        density(i, 7) = extraFactor * capValue
+        density(i, 8) = (1# + extraFactor) * capValue
+        density(i, 9) = (1# + extraFactor) * trialDensity
+        density(i, 10) = positionX * totalF / dx
+        density(i, 11) = CDbl(detail(i + 1, 3)) / dx
+        density(i, 12) = CDbl(detail(i + 1, 6))
+        density(i, 13) = CDbl(detail(i + 1, 7))
+        density(i, 14) = totalF
+        density(i, 15) = positionX * totalF
+        If (1# + extraFactor) * capValue > largestCap Then
+            largestCap = (1# + extraFactor) * capValue
+        End If
+    Next i
+    result(2, 1) = -a
+    result(2 * SegmentCount + 3, 1) = a
+    For j = 2 To 16
+        result(2, j) = 0#
+        result(2 * SegmentCount + 3, j) = 0#
+    Next j
+    result(2, 3) = CVErr(xlErrNA)
+    result(2, 10) = CVErr(xlErrNA)
+    For i = 1 To SegmentCount
+        rowLeft = 2 * i + 1
+        result(rowLeft, 1) = -a + (i - 1) * dx
+        result(rowLeft + 1, 1) = -a + i * dx
+        For j = 2 To 16
+            If (j = 3 Or j = 10) And _
+                Abs(density(i, j - 1)) > largestCap Then
+                result(rowLeft, j) = CVErr(xlErrNA)
+                result(rowLeft + 1, j) = CVErr(xlErrNA)
+            Else
+                result(rowLeft, j) = density(i, j - 1)
+                result(rowLeft + 1, j) = density(i, j - 1)
+            End If
+        Next j
+    Next i
+    LatPolyMzTwStaticContactPatch = result
+End Function
+
+' Transition-exact peak, same 2x5 output as old Module22.
+Public Function LatPolyMzTwStaticPeakInfo( _
+    ByVal Fz As Double, ByVal a As Double, _
+    ByVal LatSlidingFriction As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LateralCarcassStiffness As Double, _
+    ByVal TwistCarcassStiffness As Double, _
+    ByVal BendCarcassStiffness As Double, _
+    ByVal LatStaticFriction As Double, _
+    ByVal LatStaticSlipMultiplier As Double, _
+    ByVal LatBendComplianceScale As Double, _
+    Optional ByVal TranslationStiffness As Double = 0#, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+    Dim points As Variant, result(1 To 2, 1 To 5) As Variant
+    Dim i As Long, bestRow As Long, bestMoment As Double
+    points = LatPolyMzTwStaticTransitions(Fz, a, LatSlidingFriction, _
+        BristleStiffnessScale, LateralCarcassStiffness, _
+        TwistCarcassStiffness, BendCarcassStiffness, LatStaticFriction, _
+        LatStaticSlipMultiplier, LatBendComplianceScale, TranslationStiffness, 45#, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius)
+    If IsError(points) Then
+        LatPolyMzTwStaticPeakInfo = points
+        Exit Function
+    End If
+    bestRow = 2
+    bestMoment = Abs(CDbl(points(2, 4)))
+    For i = 3 To UBound(points, 1)
+        If Abs(CDbl(points(i, 4))) > bestMoment Then
+            bestMoment = Abs(CDbl(points(i, 4)))
+            bestRow = i
+        End If
+    Next i
+    result(1, 1) = "Peak slip angle (deg)"
+    result(1, 2) = "Peak |Mz| (Nm)"
+    result(1, 3) = "Lateral friction at peak"
+    result(1, 4) = "Sliding bristle count at peak"
+    result(1, 5) = "Signed Mz at peak (Nm)"
+    result(2, 1) = points(bestRow, 1)
+    result(2, 2) = points(bestRow, 3)
+    result(2, 3) = points(bestRow, 2)
+    result(2, 4) = points(bestRow, 9)
+    result(2, 5) = points(bestRow, 4)
+    LatPolyMzTwStaticPeakInfo = result
+End Function
+
+' Event-based full sliding angle, no arbitrary 0.05-degree sampling.
+Public Function LatPolyMzTwStaticFullSlidingAngleDeg( _
+    ByVal Fz As Double, ByVal a As Double, _
+    ByVal LatSlidingFriction As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LateralCarcassStiffness As Double, _
+    ByVal TwistCarcassStiffness As Double, _
+    ByVal BendCarcassStiffness As Double, _
+    ByVal LatStaticFriction As Double, _
+    ByVal LatStaticSlipMultiplier As Double, _
+    ByVal LatBendComplianceScale As Double, _
+    Optional ByVal TranslationStiffness As Double = 0#, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+    Dim camModel As SC_CamModel
+    Dim camPoints As Variant, cr As Long
+    Dim x() As Double, dist() As Double
+    Dim g() As Double, normalLoad() As Double
+    Dim cap() As Double, eventAngles() As Double
+    Dim stripK As Double, h As Double, mult As Double
+    Dim bc As Double, it As Double
+    If CamberDeg <> 0# And StiffnessCamber <> 0# Then
+        If Not SC_CamMakeModel(Fz, a, LatSlidingFriction, _
+            BristleStiffnessScale, LateralCarcassStiffness, _
+            TwistCarcassStiffness, BendCarcassStiffness, _
+            LatStaticFriction, LatStaticSlipMultiplier, _
+            LatBendComplianceScale, TranslationStiffness, SegmentCount, _
+            CamberDeg, StiffnessCamber, EffectiveRadius, camModel) Then
+            LatPolyMzTwStaticFullSlidingAngleDeg = CVErr(xlErrNum)
+        Else
+            LatPolyMzTwStaticFullSlidingAngleDeg = 90#
+            camPoints = SC_CamTransitions(camModel, 45#)
+            If IsArray(camPoints) Then
+                For cr = 2 To UBound(camPoints, 1)
+                    If CDbl(camPoints(cr, 1)) >= 0# And _
+                        SC_CamStateAt(camModel, CDbl(camPoints(cr, 1))) = _
+                        String$(SegmentCount, "p") Then
+                        LatPolyMzTwStaticFullSlidingAngleDeg = CDbl(camPoints(cr, 1))
+                        Exit For
+                    End If
+                Next cr
+            End If
+        End If
+        Exit Function
+    End If
+    If Not SC_Valid(Fz, a, LatSlidingFriction, BristleStiffnessScale, _
+        LateralCarcassStiffness, TwistCarcassStiffness, _
+        BendCarcassStiffness, LatStaticFriction, LatStaticSlipMultiplier, _
+        LatBendComplianceScale, TranslationStiffness, SegmentCount) Then
+        LatPolyMzTwStaticFullSlidingAngleDeg = CVErr(xlErrNum)
+        Exit Function
+    End If
+    ReDim x(1 To SegmentCount)
+    ReDim dist(1 To SegmentCount)
+    ReDim g(1 To SegmentCount)
+    ReDim normalLoad(1 To SegmentCount)
+    ReDim cap(1 To SegmentCount)
+    ReDim eventAngles(1 To SegmentCount)
+    Call SC_Prepare(Fz, a, LatSlidingFriction, BristleStiffnessScale, _
+        LateralCarcassStiffness, TwistCarcassStiffness, _
+        BendCarcassStiffness, LatStaticFriction, LatStaticSlipMultiplier, _
+        LatBendComplianceScale, TranslationStiffness, x, dist, g, _
+        normalLoad, cap, eventAngles, stripK, h, mult, bc, it)
+    LatPolyMzTwStaticFullSlidingAngleDeg = eventAngles(UBound(x))
+End Function

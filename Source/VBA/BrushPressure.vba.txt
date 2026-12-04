@@ -1,0 +1,44 @@
+Attribute VB_Name = "BrushPressure"
+Option Explicit
+' Lon prefix applied to original user-uploaded model. Split from user-uploaded LonFrictionBrushModel(1).bas.
+' Worksheet functions: discrete element normal load and pressure densities.
+
+Public Function LonElementNormalLoad(ByVal elementIndex As Long, _
+    ByVal SegmentCount As Long, ByVal Fz As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double) As Double
+    Dim n As Long, bias As Double, exponent As Double, sumW As Double
+    n = ElementCount(SegmentCount)
+    If Fz <= 0# Or elementIndex < 1 Or elementIndex > n Then Exit Function
+    bias = limit(LonPressureDistributionBias, -1#, 1#)
+    exponent = limit(LonPressureDistributionExponent, 1#, 5#)
+    sumW = weightSum(n, bias, exponent)
+    If sumW > 0# Then LonElementNormalLoad = Fz * WeightAt(elementIndex, n, bias, exponent) / sumW
+End Function
+
+
+Public Function LonNormalForcePerLength(ByVal x As Double, ByVal Fz As Double, _
+    ByVal a As Double, ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal SegmentCount As Long) As Double
+    Dim n As Long, i As Long, dx As Double
+    If a <= 0# Or Fz <= 0# Or x < -a Or x > a Then Exit Function
+    n = ElementCount(SegmentCount)
+    dx = 2# * a / n
+    i = Int((x + a) / dx) + 1
+    If i > n Then i = n
+    LonNormalForcePerLength = LonElementNormalLoad(i, n, Fz, _
+        LonPressureDistributionBias, LonPressureDistributionExponent) / dx
+End Function
+
+
+Public Function LonBrakingForcePerLength(ByVal x As Double, ByVal Fz As Double, _
+    ByVal a As Double, ByVal LonSlidingFriction As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal SegmentCount As Long) As Double
+    LonBrakingForcePerLength = limit(LonSlidingFriction, 0#, 1E+100) * _
+        LonNormalForcePerLength(x, Fz, a, LonPressureDistributionBias, _
+                             LonPressureDistributionExponent, SegmentCount)
+End Function
+

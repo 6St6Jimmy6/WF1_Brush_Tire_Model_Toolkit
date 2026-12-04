@@ -1,0 +1,600 @@
+Attribute VB_Name = "WF1ChartGuard"
+Option Explicit
+
+' Chart Rules is the persistent source of truth. Range identities are matched
+' before names and group order; chart objects themselves are never recreated.
+Private running As Boolean
+Private busy As Boolean
+Private guardEvents As WF1ChartEvents
+Private repairs As Long
+Private failures As Long
+Private lastErrorText As String
+Private Const FIRST_RULE As Long = 7
+
+Public Sub Auto_Open()
+    WF1StartChartGuard
+End Sub
+Public Sub Auto_Close()
+    WF1StopChartGuard
+End Sub
+Public Sub WF1StartChartGuard()
+    If running Then Exit Sub
+    WF1SetupBristleVideo
+    running = True
+    Set guardEvents = New WF1ChartEvents
+    Set guardEvents.Host = Application
+    WF1ValidateCharts
+End Sub
+Public Sub WF1StopChartGuard()
+    running = False
+    Set guardEvents = Nothing
+End Sub
+' Compatibility only: an old queued callback must do nothing and never reschedule.
+Public Sub WF1ChartTick()
+End Sub
+
+Private Function Rules() As Worksheet
+    Set Rules = ThisWorkbook.Worksheets("Chart Rules")
+End Function
+Private Function HasRule(ByVal v As Variant) As Boolean
+    If IsError(v) Or IsNull(v) Or IsEmpty(v) Then Exit Function
+    HasRule = Len(CStr(v)) > 0
+End Function
+Private Function Canon(ByVal s As String) As String
+    s = Replace(s, "[" & ThisWorkbook.Name & "]", "", , , vbTextCompare)
+    s = Replace(s, "$", "")
+    s = Replace(s, "'", "")
+    Canon = UCase$(Trim$(s))
+End Function
+Private Function SeriesArg(ByVal s As String, ByVal argument As Long) As String
+    ' Parse SERIES arguments without splitting inside quoted series labels,
+    ' quoted worksheet names or array/parenthesis expressions.
+    Dim i As Long, startAt As Long, count As Long, level As Long, braces As Long
+    Dim dq As Boolean, sq As Boolean, ch As String
+    startAt = InStr(1, s, "(") + 1
+    If startAt <= 1 Then Exit Function
+    count = 1
+    For i = startAt To Len(s)
+        ch = Mid$(s, i, 1)
+        If ch = """" And Not sq Then
+            If dq And i < Len(s) And Mid$(s, i + 1, 1) = """" Then
+                i = i + 1
+            Else
+                dq = Not dq
+            End If
+        ElseIf ch = "'" And Not dq Then
+            If sq And i < Len(s) And Mid$(s, i + 1, 1) = "'" Then
+                i = i + 1
+            Else
+                sq = Not sq
+            End If
+        ElseIf Not dq And Not sq Then
+            Select Case ch
+                Case "(": level = level + 1
+                Case ")"
+                    If level = 0 And braces = 0 Then
+                        If count = argument Then SeriesArg = Mid$(s, startAt, i - startAt)
+                        Exit Function
+                    End If
+                    level = level - 1
+                Case "{": braces = braces + 1
+                Case "}": braces = braces - 1
+                Case ",", ";"
+                    If level = 0 And braces = 0 Then
+                        If count = argument Then
+                            SeriesArg = Mid$(s, startAt, i - startAt)
+                            Exit Function
+                        End If
+                        count = count + 1
+                        startAt = i + 1
+                    End If
+            End Select
+        End If
+    Next i
+End Function
+Private Function RefStart(ByVal s As String) As String
+    Dim p As Long
+    s = Canon(s): p = InStrRev(s, ":")
+    If p > 0 Then s = Left$(s, p - 1)
+    RefStart = s
+End Function
+Private Function RangeByRef(ByVal ref As String) As Range
+    Dim p As Long, sh As String, addr As String
+    p = InStrRev(ref, "!")
+    If p = 0 Then Err.Raise vbObjectError + 701, , "Invalid range: " & ref
+    sh = Replace(Left$(ref, p - 1), "'", "")
+    addr = Mid$(ref, p + 1)
+    Set RangeByRef = ThisWorkbook.Worksheets(sh).Range(addr)
+End Function
+Private Function ResolveRange(ByVal ref As String, ByVal anchorRef As String) As Range
+    Dim baseRange As Range, anchor As Range, sp As Range, lastRow As Long
+    Set baseRange = RangeByRef(ref)
+    Set ResolveRange = baseRange
+    If Len(anchorRef) = 0 Or baseRange.Rows.count = 1 Then Exit Function
+    Set anchor = RangeByRef(anchorRef)
+    If Not (anchor.Parent Is baseRange.Parent) Then Exit Function
+    On Error Resume Next
+    Set sp = CallByName(anchor, "SpillingToRange", VbGet)
+    If sp Is Nothing Then
+        If anchor.HasArray Then Set sp = anchor.CurrentArray
+    End If
+    On Error GoTo 0
+    If sp Is Nothing Then Exit Function
+    If sp.Rows.count < 2 Then Exit Function
+    If baseRange.Column < sp.Column Or baseRange.Column > sp.Column + sp.Columns.count - 1 Then Exit Function
+    lastRow = sp.row + sp.Rows.count - 1
+    If lastRow < baseRange.row Then Exit Function
+    Set ResolveRange = baseRange.Parent.Range(baseRange.Cells(1, 1), baseRange.Parent.Cells(lastRow, baseRange.Column + baseRange.Columns.count - 1))
+End Function
+Private Function RangeRef(ByVal r As Range) As String
+    RangeRef = "'" & Replace(r.Parent.Name, "'", "''") & "'!" & r.Address(True, True, xlA1)
+End Function
+Private Function DisplayName(ByVal s As Series) As String
+    Dim nm As String, v As Variant
+    On Error Resume Next
+    nm = s.Name
+    If Left$(nm, 1) = "=" Then
+        v = ThisWorkbook.Worksheets(1).Evaluate(nm)
+        If Not IsError(v) And Not IsArray(v) Then nm = CStr(v)
+    End If
+    DisplayName = nm
+    On Error GoTo 0
+End Function
+Private Function SeriesMatches(ByVal s As Series, ByVal expectedY As String) As Boolean
+    On Error Resume Next
+    SeriesMatches = (RefStart(SeriesArg(s.Formula, 3)) = RefStart(expectedY))
+    On Error GoTo 0
+End Function
+Private Function MatchSeries(ByVal list As Collection, ByVal taken As Object, ByVal row As Range, ByVal expectedY As String) As Long
+    Dim i As Long, s As Series, nm As String
+    nm = CStr(row.Cells(1, 3).Value2)
+    ' First pass: persistent data identity, not the Excel series index.
+    For i = 1 To list.count
+        If Not taken.Exists(CStr(i)) Then
+            Set s = list(i)
+            If SeriesMatches(s, expectedY) Then MatchSeries = i: Exit Function
+        End If
+    Next i
+    ' Second pass: stable series name, if known.
+    If Len(nm) > 0 Then
+        For i = 1 To list.count
+            If Not taken.Exists(CStr(i)) Then
+                Set s = list(i)
+                If StrComp(DisplayName(s), nm, vbBinaryCompare) = 0 Then MatchSeries = i: Exit Function
+            End If
+        Next i
+    End If
+    ' Recovery only: a series whose type, axis and group order match the rule.
+    For i = 1 To list.count
+        If Not taken.Exists(CStr(i)) Then
+            Set s = list(i)
+            If s.ChartType = CLng(row.Cells(1, 6).Value2) And s.AxisGroup = CLng(row.Cells(1, 7).Value2) And s.PlotOrder = CLng(row.Cells(1, 8).Value2) Then MatchSeries = i: Exit Function
+        End If
+    Next i
+    ' If Excel removed or substituted a series, reuse only an unmatched object.
+    ' Its references, name, type and saved formatting are then reapplied.
+    For i = 1 To list.count
+        If Not taken.Exists(CStr(i)) Then MatchSeries = i: Exit Function
+    Next i
+End Function
+Private Function HexRGB(ByVal v As Variant) As Long
+    Dim s As String
+    s = Replace(Trim$(CStr(v)), "#", "")
+    If Len(s) <> 6 Then Err.Raise vbObjectError + 702, , "Expected 6-digit RGB: " & s
+    HexRGB = RGB(CLng("&H" & Left$(s, 2)), CLng("&H" & Mid$(s, 3, 2)), CLng("&H" & Right$(s, 2)))
+End Function
+Private Function ToHex(ByVal v As Long) As String
+    If v < 0 Then Exit Function
+    ToHex = Right$("0" & Hex$(v And 255), 2) & Right$("0" & Hex$((v \ 256) And 255), 2) & Right$("0" & Hex$((v \ 65536) And 255), 2)
+End Function
+Private Sub RecordFailure(ByVal msg As String)
+    failures = failures + 1
+    lastErrorText = msg
+End Sub
+Private Sub ApplyStyle(ByVal s As Series, ByVal r As Range)
+    Dim v As Variant, c As Long, changed As Boolean, prop As String
+    ' Each supported series attribute is explicit. Unavailable / automatic
+    ' attributes are captured from Excel during first start, or on user request.
+    On Error Resume Next
+    With s.Format.Line
+        If Err.Number <> 0 Then RecordFailure CStr(r.Cells(1, 2).Value2) & " / " & CStr(r.Cells(1, 3).Value2) & " / " & prop & ": " & Err.Description: Err.Clear
+        prop = "Line visible"
+        v = r.Cells(1, 10).Value2
+        If HasRule(v) Then
+            If .Visible <> IIf(CLng(v) = 0, msoFalse, msoTrue) Then .Visible = IIf(CLng(v) = 0, msoFalse, msoTrue): changed = True
+        End If
+        If Err.Number <> 0 Then RecordFailure CStr(r.Cells(1, 2).Value2) & " / " & CStr(r.Cells(1, 3).Value2) & " / " & prop & ": " & Err.Description: Err.Clear
+        prop = "Line RGB"
+        v = r.Cells(1, 11).Value2
+        If HasRule(v) Then
+            c = HexRGB(v)
+            If .ForeColor.RGB <> c Then .ForeColor.RGB = c: changed = True
+        End If
+        If Err.Number <> 0 Then RecordFailure CStr(r.Cells(1, 2).Value2) & " / " & CStr(r.Cells(1, 3).Value2) & " / " & prop & ": " & Err.Description: Err.Clear
+        prop = "Line weight"
+        v = r.Cells(1, 12).Value2
+        If HasRule(v) Then
+            If Abs(.weight - CDbl(v)) > 0.01 Then .weight = CDbl(v): changed = True
+        End If
+        If Err.Number <> 0 Then RecordFailure CStr(r.Cells(1, 2).Value2) & " / " & CStr(r.Cells(1, 3).Value2) & " / " & prop & ": " & Err.Description: Err.Clear
+        prop = "Line dash"
+        v = r.Cells(1, 13).Value2
+        If HasRule(v) Then
+            If .DashStyle <> CLng(v) Then .DashStyle = CLng(v): changed = True
+        End If
+        If Err.Number <> 0 Then RecordFailure CStr(r.Cells(1, 2).Value2) & " / " & CStr(r.Cells(1, 3).Value2) & " / " & prop & ": " & Err.Description: Err.Clear
+        prop = "Line transparency"
+        v = r.Cells(1, 14).Value2
+        If HasRule(v) Then
+            If Abs(.transparency - CDbl(v)) > 0.001 Then .transparency = CDbl(v): changed = True
+        End If
+    End With
+    ' Fill is meaningful for bars/areas. Do not force fill into line/scatter.
+    If s.ChartType = xlColumnStacked Or s.ChartType = xlColumnClustered Or s.ChartType = xlColumnStacked100 Or s.ChartType = xlBarClustered Or s.ChartType = xlBarStacked Or s.ChartType = xlBarStacked100 Or s.ChartType = xlArea Or s.ChartType = xlAreaStacked Or s.ChartType = xlAreaStacked100 Then
+        With s.Format.Fill
+            If Err.Number <> 0 Then RecordFailure CStr(r.Cells(1, 2).Value2) & " / " & CStr(r.Cells(1, 3).Value2) & " / " & prop & ": " & Err.Description: Err.Clear
+            prop = "Fill visible"
+            v = r.Cells(1, 15).Value2
+            If HasRule(v) Then
+                If .Visible <> IIf(CLng(v) = 0, msoFalse, msoTrue) Then .Visible = IIf(CLng(v) = 0, msoFalse, msoTrue): changed = True
+            End If
+            If Err.Number <> 0 Then RecordFailure CStr(r.Cells(1, 2).Value2) & " / " & CStr(r.Cells(1, 3).Value2) & " / " & prop & ": " & Err.Description: Err.Clear
+            prop = "Fill RGB"
+            v = r.Cells(1, 16).Value2
+            If HasRule(v) Then
+                c = HexRGB(v)
+                If .ForeColor.RGB <> c Then .Solid: .ForeColor.RGB = c: changed = True
+            End If
+            If Err.Number <> 0 Then RecordFailure CStr(r.Cells(1, 2).Value2) & " / " & CStr(r.Cells(1, 3).Value2) & " / " & prop & ": " & Err.Description: Err.Clear
+            prop = "Fill transparency"
+            v = r.Cells(1, 17).Value2
+            If HasRule(v) Then
+                If Abs(.transparency - CDbl(v)) > 0.001 Then .transparency = CDbl(v): changed = True
+            End If
+        End With
+    Else
+        If Err.Number <> 0 Then RecordFailure CStr(r.Cells(1, 2).Value2) & " / " & CStr(r.Cells(1, 3).Value2) & " / " & prop & ": " & Err.Description: Err.Clear
+        prop = "Marker style"
+        v = r.Cells(1, 18).Value2
+        If HasRule(v) Then
+            If s.MarkerStyle <> CLng(v) Then s.MarkerStyle = CLng(v): changed = True
+        End If
+        If s.MarkerStyle <> xlMarkerStyleNone Then
+            If Err.Number <> 0 Then RecordFailure CStr(r.Cells(1, 2).Value2) & " / " & CStr(r.Cells(1, 3).Value2) & " / " & prop & ": " & Err.Description: Err.Clear
+            prop = "Marker size"
+            v = r.Cells(1, 19).Value2
+            If HasRule(v) Then
+                If s.MarkerSize <> CLng(v) Then s.MarkerSize = CLng(v): changed = True
+            End If
+            If Err.Number <> 0 Then RecordFailure CStr(r.Cells(1, 2).Value2) & " / " & CStr(r.Cells(1, 3).Value2) & " / " & prop & ": " & Err.Description: Err.Clear
+            prop = "Marker foreground"
+            v = r.Cells(1, 20).Value2
+            If HasRule(v) Then
+                c = HexRGB(v)
+                If s.MarkerForegroundColor <> c Then s.MarkerForegroundColor = c: changed = True
+            End If
+            If Err.Number <> 0 Then RecordFailure CStr(r.Cells(1, 2).Value2) & " / " & CStr(r.Cells(1, 3).Value2) & " / " & prop & ": " & Err.Description: Err.Clear
+            prop = "Marker background"
+            v = r.Cells(1, 21).Value2
+            If HasRule(v) Then
+                c = HexRGB(v)
+                If s.MarkerBackgroundColor <> c Then s.MarkerBackgroundColor = c: changed = True
+            End If
+        End If
+        If Err.Number <> 0 Then RecordFailure CStr(r.Cells(1, 2).Value2) & " / " & CStr(r.Cells(1, 3).Value2) & " / " & prop & ": " & Err.Description: Err.Clear
+        prop = "Smooth"
+        v = r.Cells(1, 22).Value2
+        If HasRule(v) Then
+            If s.Smooth <> CBool(v) Then s.Smooth = CBool(v): changed = True
+        End If
+    End If
+    If Err.Number <> 0 Then RecordFailure CStr(r.Cells(1, 2).Value2) & " / " & CStr(r.Cells(1, 3).Value2) & " / " & prop & ": " & Err.Description: Err.Clear
+    On Error GoTo 0
+    If changed Then repairs = repairs + 1
+End Sub
+Private Sub CaptureStyle(ByVal s As Series, ByVal r As Range, ByVal onlyMissing As Boolean)
+    ' Capture actual native formatting. Explicit original style rules are
+    ' retained during initial capture; user-initiated capture replaces them.
+    On Error Resume Next
+    If Not onlyMissing Then
+        r.Cells(1, 6).Value2 = s.ChartType
+        r.Cells(1, 7).Value2 = s.AxisGroup
+        r.Cells(1, 8).Value2 = s.PlotOrder
+    End If
+    If Not HasRule(r.Cells(1, 3).Value2) Then r.Cells(1, 3).Value2 = DisplayName(s)
+    With s.Format.Line
+        SaveRule r.Cells(1, 10), IIf(.Visible = msoFalse, 0, 1), onlyMissing
+        SaveColorRule r.Cells(1, 11), .ForeColor.RGB, onlyMissing
+        SaveRule r.Cells(1, 12), .weight, onlyMissing
+        SaveRule r.Cells(1, 13), .DashStyle, onlyMissing
+        SaveRule r.Cells(1, 14), .transparency, onlyMissing
+    End With
+    If s.ChartType = xlColumnStacked Or s.ChartType = xlColumnClustered Or s.ChartType = xlColumnStacked100 Or s.ChartType = xlBarClustered Or s.ChartType = xlBarStacked Or s.ChartType = xlBarStacked100 Or s.ChartType = xlArea Or s.ChartType = xlAreaStacked Or s.ChartType = xlAreaStacked100 Then
+        With s.Format.Fill
+            SaveRule r.Cells(1, 15), IIf(.Visible = msoFalse, 0, 1), onlyMissing
+            SaveColorRule r.Cells(1, 16), .ForeColor.RGB, onlyMissing
+            SaveRule r.Cells(1, 17), .transparency, onlyMissing
+        End With
+    Else
+        SaveRule r.Cells(1, 18), s.MarkerStyle, onlyMissing
+        SaveRule r.Cells(1, 19), s.MarkerSize, onlyMissing
+        SaveColorRule r.Cells(1, 20), s.MarkerForegroundColor, onlyMissing
+        SaveColorRule r.Cells(1, 21), s.MarkerBackgroundColor, onlyMissing
+        SaveRule r.Cells(1, 22), IIf(s.Smooth, 1, 0), onlyMissing
+    End If
+    r.Cells(1, 25).Value2 = 1
+    On Error GoTo 0
+End Sub
+Private Sub SaveColorRule(ByVal cell As Range, ByVal nativeRGB As Long, ByVal onlyMissing As Boolean)
+    Dim oldRGB As Long
+    If nativeRGB < 0 Then Exit Sub
+    If onlyMissing And HasRule(cell.Value2) Then
+        oldRGB = HexRGB(cell.Value2)
+        If Abs((oldRGB And 255) - (nativeRGB And 255)) > 2 Then Exit Sub
+        If Abs(((oldRGB \ 256) And 255) - ((nativeRGB \ 256) And 255)) > 2 Then Exit Sub
+        If Abs(((oldRGB \ 65536) And 255) - ((nativeRGB \ 65536) And 255)) > 2 Then Exit Sub
+    End If
+    SaveRule cell, ToHex(nativeRGB), False
+End Sub
+Private Sub SaveRule(ByVal cell As Range, ByVal value As Variant, ByVal onlyMissing As Boolean)
+    If onlyMissing And HasRule(cell.Value2) Then Exit Sub
+    If IsError(value) Or IsNull(value) Then Exit Sub
+    If VarType(value) = vbString Then
+        If Len(value) = 0 Then Exit Sub
+        cell.NumberFormat = "@"
+    End If
+    cell.Value2 = value
+End Sub
+
+' Native, gapless stacked columns give every element its own full
+' width. No force duplication or interpolation at the release boundary.
+' Interpolated mode keeps the old midpoint-connected stacked area view.
+Public Sub WF1SetupBristleVideo()
+    Dim ws As Worksheet, modeCell As Range
+    Set ws = ThisWorkbook.Worksheets("Bristle Debug Video")
+    Set modeCell = ws.Range("N3")
+    If IsEmpty(modeCell.Value2) Then modeCell.Value2 = "Stepped"
+    ws.Range("M3").Value2 = "Display"
+    ws.Range("O3").Value2 = "Bristles"
+    ws.Range("P3").Formula = "='Tire Setup'!$B$54"
+    ws.Range("P3").NumberFormat = "0"
+    modeCell.Interior.Color = RGB(255, 242, 179)
+    modeCell.Font.Color = RGB(0, 0, 0)
+    ws.Range("M46").Value2 = "Display choices"
+    ws.Range("M47").Value2 = "Stepped"
+    ws.Range("M48").Value2 = "Interpolated"
+    With modeCell.Validation
+        .Delete
+        .Add Type:=xlValidateList, AlertStyle:=xlValidAlertStop, Formula1:="=$M$47:$M$48"
+        .IgnoreBlank = False
+        .InCellDropdown = True
+        .ShowError = True
+        .ErrorTitle = "Bristle display"
+        .ErrorMessage = "Choose Stepped or Interpolated."
+    End With
+    ws.Range("A43").Value2 = "Stepped = full-width strips from x/a = -1 to +1; labels mark strip centres. Interpolated = joins the same bristle centres. No change to forces."
+    ws.Range("A44").Value2 = "Display: N3. Bristle count: Tire Setup B54 (2 to 64). Chart Rules Edit / Capture / Protected controls series colours."
+End Sub
+Private Function VideoChartType() As Long
+    VideoChartType = xlColumnStacked
+    If StrComp(CStr(ThisWorkbook.Worksheets("Bristle Debug Video").Range("N3").Value2), "Interpolated", vbTextCompare) = 0 Then
+        VideoChartType = xlAreaStacked
+    End If
+End Function
+Private Sub ApplyVideoLayout(ByVal ch As Chart, ByVal chartKind As Long, ByVal elementTotal As Long)
+    Dim chartGrp As ChartGroup, categoryAxis As Axis, labelEvery As Long
+    Set chartGrp = ch.ChartGroups(1)
+    If chartGrp.VaryByCategories Then chartGrp.VaryByCategories = False
+    If chartKind = xlColumnStacked Then
+        If chartGrp.GapWidth <> 0 Then chartGrp.GapWidth = 0
+        If chartGrp.Overlap <> 100 Then chartGrp.Overlap = 100
+    End If
+    Set categoryAxis = ch.Axes(xlCategory, xlPrimary)
+    If categoryAxis.CategoryType <> xlCategoryScale Then categoryAxis.CategoryType = xlCategoryScale
+    ' Centres are the numeric labels; half a category on each end puts
+    ' the outside edges at -1 and +1 in stepped mode.
+    If categoryAxis.AxisBetweenCategories <> (chartKind = xlColumnStacked) Then
+        categoryAxis.AxisBetweenCategories = (chartKind = xlColumnStacked)
+    End If
+    labelEvery = (elementTotal + 7) \ 8
+    If labelEvery < 1 Then labelEvery = 1
+    If categoryAxis.TickLabelSpacing <> labelEvery Then categoryAxis.TickLabelSpacing = labelEvery
+    If categoryAxis.TickMarkSpacing <> labelEvery Then categoryAxis.TickMarkSpacing = labelEvery
+End Sub
+
+Private Sub RepairChart(ByVal sh As Worksheet, ByVal first As Long, ByVal last As Long, ByVal editMode As Boolean, ByVal capture As Boolean)
+    Dim ch As Chart, all As Collection, targets As Collection, taken As Object, s As Series
+    Dim r As Range, i As Long, j As Long, ix As Long, x As Range, y As Range, xref As String, yref As String, nm As String, anchor As String
+    Dim previousStyle As Boolean, currentFormula As String, changed As Boolean
+    Dim isVideo As Boolean, chartKind As Long, elementTotal As Long, requestedCount As Variant
+    Dim videoX As Range, videoY As Range, detailSheet As Worksheet
+    On Error GoTo Bad
+    Set ch = ThisWorkbook.Worksheets(CStr(sh.Cells(first, 1).Value2)).ChartObjects(CStr(sh.Cells(first, 2).Value2)).Chart
+    isVideo = (CStr(sh.Cells(first, 2).Value2) Like "WF1_BristleVideo_*")
+    If isVideo Then
+        requestedCount = ThisWorkbook.Worksheets("Tire Setup").Range("B54").Value2
+        If Not IsNumeric(requestedCount) Then Exit Sub
+        If CDbl(requestedCount) < 2# Or CDbl(requestedCount) > 64# Then Exit Sub
+        elementTotal = CLng(requestedCount)
+        If CDbl(elementTotal) <> CDbl(requestedCount) Then Exit Sub
+        ' Wait for a valid current spill, rather than drawing a stale 8-row
+        ' default range or displaying blank strips during recalculation.
+        Set detailSheet = ThisWorkbook.Worksheets("Bristle Debug")
+        If Not IsNumeric(detailSheet.Cells(49, 1).Value2) Then Exit Sub
+        If Not IsNumeric(detailSheet.Cells(48 + elementTotal, 1).Value2) Then Exit Sub
+        If CDbl(detailSheet.Cells(49, 1).Value2) <> 1# Then Exit Sub
+        If CDbl(detailSheet.Cells(48 + elementTotal, 1).Value2) <> CDbl(elementTotal) Then Exit Sub
+        For i = first To last
+            Set videoX = ResolveRange(CStr(sh.Cells(i, 4).Value2), CStr(sh.Cells(i, 9).Value2))
+            Set videoY = ResolveRange(CStr(sh.Cells(i, 5).Value2), CStr(sh.Cells(i, 9).Value2))
+            If videoX.Rows.count <> elementTotal Or videoY.Rows.count <> elementTotal Then Exit Sub
+        Next i
+        If Not editMode Then
+            chartKind = VideoChartType()
+            If ch.ChartType <> chartKind Then
+                ch.ChartType = chartKind
+                repairs = repairs + 1
+            End If
+            For i = first To last
+                If sh.Cells(i, 6).Value2 <> chartKind Then sh.Cells(i, 6).Value2 = chartKind
+            Next i
+        End If
+    End If
+    ' Excel may otherwise use one legend entry per point for a single series.
+    If Not editMode Then
+        Select Case CStr(sh.Cells(first, 2).Value2)
+            Case "WF1_Load_Lon", "WF1_Load_Lat"
+                On Error Resume Next
+                ch.ChartGroups(1).VaryByCategories = False
+                Err.Clear
+                On Error GoTo Bad
+        End Select
+    End If
+    Set all = New Collection: Set targets = New Collection: Set taken = CreateObject("Scripting.Dictionary")
+    For i = 1 To ch.FullSeriesCollection.count
+        all.Add ch.FullSeriesCollection(i)
+    Next i
+    ' Reserve exact data matches for every rule before any name/index fallback.
+    Dim reserved As Object: Set reserved = CreateObject("Scripting.Dictionary")
+    For i = first To last
+        For j = 1 To all.count
+            If Not taken.Exists(CStr(j)) Then
+                Set s = all(j)
+                If SeriesMatches(s, CStr(sh.Cells(i, 5).Value2)) Then
+                    taken.Add CStr(j), True: reserved.Add CStr(i), j: Exit For
+                End If
+            End If
+        Next j
+    Next i
+    For i = first To last
+        Set r = sh.Range(sh.Cells(i, 1), sh.Cells(i, 25))
+        anchor = CStr(r.Cells(1, 9).Value2)
+        Set x = ResolveRange(CStr(r.Cells(1, 4).Value2), anchor)
+        Set y = ResolveRange(CStr(r.Cells(1, 5).Value2), anchor)
+        xref = RangeRef(x): yref = RangeRef(y)
+        If reserved.Exists(CStr(i)) Then
+            ix = CLng(reserved(CStr(i)))
+        Else
+            ix = MatchSeries(all, taken, r, yref)
+            If ix > 0 Then taken.Add CStr(ix), True
+        End If
+        If ix > 0 Then
+            Set s = all(ix)
+        Else
+            Set s = ch.SeriesCollection.newSeries
+            repairs = repairs + 1
+        End If
+        targets.Add s
+        If Not HasRule(r.Cells(1, 3).Value2) Then r.Cells(1, 3).Value2 = DisplayName(s)
+        nm = CStr(r.Cells(1, 3).Value2)
+        changed = False
+        If Not editMode Then
+            If s.ChartType <> CLng(r.Cells(1, 6).Value2) Then s.ChartType = CLng(r.Cells(1, 6).Value2): changed = True
+            If s.AxisGroup <> CLng(r.Cells(1, 7).Value2) Then s.AxisGroup = CLng(r.Cells(1, 7).Value2): changed = True
+        End If
+        currentFormula = s.Formula
+        If Canon(SeriesArg(currentFormula, 2)) <> Canon(xref) Then s.XValues = x: changed = True
+        If Canon(SeriesArg(currentFormula, 3)) <> Canon(yref) Then s.values = y: changed = True
+        ' A linked label cell is the protected name identity (not its changing text).
+        Dim labelRef As String
+        labelRef = CStr(sh.Cells(i, 26).Value2)
+        If Len(labelRef) > 0 Then
+            If Canon(SeriesArg(s.Formula, 1)) <> Canon(labelRef) Then
+                s.Name = "=" & labelRef: changed = True
+            End If
+        ElseIf Len(nm) > 0 Then
+            If StrComp(DisplayName(s), nm, vbBinaryCompare) <> 0 Or Left$(s.Name, 1) = "=" Then s.Name = nm: changed = True
+        End If
+        If changed Then repairs = repairs + 1
+        ' Filtered series can silently disappear from a chart. Restore them.
+        On Error Resume Next
+        If s.IsFiltered Then s.IsFiltered = False: repairs = repairs + 1
+        Err.Clear
+        On Error GoTo Bad
+        If capture Then
+            CaptureStyle s, r, False
+        ElseIf Not editMode Then
+            If Val(CStr(r.Cells(1, 25).Value2)) = 0 Then CaptureStyle s, r, True
+            ApplyStyle s, r
+        End If
+    Next i
+    ' Delete unexpected series only after all required identities are restored.
+    For j = all.count To 1 Step -1
+        If Not taken.Exists(CStr(j)) Then
+            Set s = all(j): s.Delete: repairs = repairs + 1
+        End If
+    Next j
+    If Not editMode Then
+        ' PlotOrder is local to each chart type/axis group, not XML series idx.
+        For i = first To last
+            Set s = targets(i - first + 1)
+            If s.PlotOrder <> CLng(sh.Cells(i, 8).Value2) Then s.PlotOrder = CLng(sh.Cells(i, 8).Value2): repairs = repairs + 1
+        Next i
+    End If
+    If isVideo And Not editMode Then ApplyVideoLayout ch, chartKind, elementTotal
+    Exit Sub
+Bad:
+    RecordFailure CStr(sh.Cells(first, 2).Value2) & ": " & Err.Description
+End Sub
+Private Sub RunGuard(ByVal capture As Boolean)
+    Dim sh As Worksheet, last As Long, r As Long, tail As Long, key As String, mode As String
+    Dim oldScreen As Boolean, oldEvents As Boolean, started As Boolean
+    If busy Then Exit Sub
+    busy = True
+    On Error GoTo Failed
+    Set sh = Rules(): mode = CStr(sh.Range("B2").Value2)
+    If capture And StrComp(mode, "Edit", vbTextCompare) <> 0 Then
+        MsgBox "Set Chart Rules!B2 to Edit before capturing intentional style changes.", vbInformation
+        GoTo Cleanup
+    End If
+    repairs = 0: failures = 0: lastErrorText = ""
+    oldScreen = Application.ScreenUpdating: oldEvents = Application.EnableEvents: started = True
+    Application.ScreenUpdating = False: Application.EnableEvents = False
+    last = sh.Cells(sh.Rows.count, 1).End(xlUp).row
+    r = FIRST_RULE
+    Do While r <= last
+        key = CStr(sh.Cells(r, 2).Value2): tail = r
+        Do While tail < last
+            If CStr(sh.Cells(tail + 1, 2).Value2) <> key Then Exit Do
+            tail = tail + 1
+        Loop
+        RepairChart sh, r, tail, (StrComp(mode, "Edit", vbTextCompare) = 0), capture
+        r = tail + 1
+    Loop
+    On Error Resume Next
+    WF1RefreshForceMaps
+    If Err.Number <> 0 Then RecordFailure "SuperSweep: " & Err.Description
+    Err.Clear
+    On Error GoTo Failed
+    If failures > 0 Then
+        sh.Range("B3").Value2 = "Errors: " & failures & " | " & lastErrorText
+    ElseIf capture Then
+        sh.Range("B3").Value2 = "Styles captured. Set Protected to lock them."
+    ElseIf repairs > 0 Or Left$(CStr(sh.Range("B3").Value2), 2) <> "OK" Then
+        sh.Range("B3").Value2 = "OK | " & repairs & " corrections | " & Format$(Now, "hh:mm:ss")
+    End If
+    GoTo Cleanup
+Failed:
+    On Error Resume Next
+    Rules().Range("B3").Value2 = "Guard error: " & Err.Description
+Cleanup:
+    On Error Resume Next
+    If started Then Application.EnableEvents = oldEvents: Application.ScreenUpdating = oldScreen
+    busy = False
+    On Error GoTo 0
+End Sub
+Public Sub WF1ValidateCharts()
+    If Not guardEvents Is Nothing Then guardEvents.ClearPending
+    RunGuard False
+End Sub
+Public Sub WF1CaptureChartStyles()
+    If Not guardEvents Is Nothing Then guardEvents.ClearPending
+    RunGuard True
+End Sub
+Public Sub WF1EditChartStyles()
+    Rules().Range("B2").Value2 = "Edit"
+End Sub
+Public Sub WF1ProtectChartStyles()
+    Rules().Range("B2").Value2 = "Protected"
+    WF1ValidateCharts
+End Sub

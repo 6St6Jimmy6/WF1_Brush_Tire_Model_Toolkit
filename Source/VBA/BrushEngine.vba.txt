@@ -1,0 +1,54 @@
+Attribute VB_Name = "BrushEngine"
+Option Explicit
+Option Private Module
+' Lon prefix applied to original user-uploaded model. Split from user-uploaded LonFrictionBrushModel(1).bas.
+' Internal force summation and static-slip mapping.
+' Bias is applied in LonSumForces exactly as in the uploaded base.
+
+Public Sub LonSumForces(ByVal Fz As Double, ByVal a As Double, _
+    ByVal LonSlidingFriction As Double, ByVal slip As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LongitudinalCarcassStiffness As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal SegmentCount As Long, ByRef fslide As Double, _
+    ByRef fstick As Double, ByRef FirstBoundary As Double)
+    Dim n As Long, i As Long, dx As Double, x As Double, kt As Double
+    Dim cap As Double, elasticForce As Double, bias As Double, exponent As Double
+    fslide = 0#: fstick = 0#: FirstBoundary = -a
+    If Fz <= 0# Or a <= 0# Or LonSlidingFriction <= 0# Or slip <= 0# _
+        Or BristleStiffnessScale <= 0# Or LongitudinalCarcassStiffness <= 0# Then Exit Sub
+    n = ElementCount(SegmentCount)
+    dx = 2# * a / n
+    kt = BristleStiffnessScale * LongitudinalCarcassStiffness
+    bias = limit(LonPressureDistributionBias, -1#, 1#)
+    exponent = limit(LonPressureDistributionExponent, 1#, 5#)
+    FirstBoundary = a
+    For i = 1 To n
+        x = -a + (i - 0.5) * dx
+        cap = LonSlidingFriction * LonElementNormalLoad(i, n, Fz, bias, exponent)
+        elasticForce = slip * kt * (a - x) * dx
+        If elasticForce >= cap Then
+            fslide = fslide + cap
+        Else
+            fstick = fstick + elasticForce
+            If FirstBoundary = a Then FirstBoundary = -a + (i - 1) * dx
+        End If
+    Next i
+End Sub
+
+
+Public Function LonMappedStaticSlip(ByVal slip As Double, ByVal Fz As Double, _
+    ByVal a As Double, ByVal LonSlidingFriction As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LongitudinalCarcassStiffness As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal SegmentCount As Long, ByVal LonStaticSlipMultiplier As Double) As Double
+    If LonStaticSlipMultiplier <= 0# Then
+        LonMappedStaticSlip = slip
+    Else
+        LonMappedStaticSlip = slip / LonStaticSlipMultiplier
+    End If
+End Function
+

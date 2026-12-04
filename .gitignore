@@ -1,0 +1,22 @@
+# Spreadsheet lock and temporary files
+~$*
+.~lock.*#
+*.tmp
+*.bak
+* - Backup.xlsm
+* - Cleanup Test.xlsm
+* - VBA Cleaned.xlsm
+*Recovery*.xlsm
+WF1ImportError.txt
+
+# Local platform files
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Node development dependencies and logs
+node_modules/
+npm-debug.log*
+
+# Distribution archives (attach to GitHub Releases instead)
+*.zip

@@ -1,0 +1,9 @@
+WF1 BRUSH TIRE MODEL — EXCEL
+
+Read readme.txt. Extract the complete package, open WF1 Tire Model.xlsm
+in desktop Excel, and allow trusted macros if you want to use controls
+and VBA calculations. Start on Guide and Tire Setup.
+
+WF1 Controls.cmd opens the optional Windows control panel. Node.js is
+needed only for game-file imports. Keep all supporting files together.
+Shared documentation: ../Wiki/index.html.

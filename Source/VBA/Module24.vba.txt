@@ -1,0 +1,2211 @@
+Attribute VB_Name = "Module24"
+Option Explicit
+Private wfMapStyles As Object
+Private wfMapAxes As Object
+' ===========================================================================
+' Module24 v17: SIMPLIFIED COMBINED SLIP + BRISTLE CAMBER using the EXISTING working models.
+'
+' REQUIREMENTS: BrushHelpers, BrushPressure, BrushSlip, BrushEngine,
+' BrushStatic (LonTotalBrakingForce), Module10 (LonCurvePoints),
+' and Module22 (LatPolyMzTwStaticPoint/Transitions/ElementDetail).
+' Camber uses Module22's position-dependent signed bristle model.
+'
+' Combined demand uses the longitudinal and lateral pure-slip models.
+' SegmentCount is optional (default 8) and applies to both Lon and Lat models.
+' Pass it as the LAST argument; all prior Excel formulas remain valid.
+' Fx/Fy/Mz are combined with a single force-ellipse reduction.
+' This is an approximate combined-slip model, NOT an 8-bristle release solver.
+'
+' Column F/G in CombinedBrushEllipse and CombinedBrushDemandSweep are muX/muY.
+' The peak ellipse is a *capacity approximation*, not a measured WF boundary.
+' VBA macro arguments remain compatible with the prior Module24 layout.
+' ===========================================================================
+Private Const CBS_PI As Double = 3.14159265358979
+' Shared segment count comes from the optional SegmentCount argument.
+Private Const CBS_NCOL As Long = 17
+
+Private Function CBS_Valid(ByVal Fz As Double, ByVal a As Double, _
+    ByVal lonMu As Double, ByVal latMu As Double, _
+    ByVal bs As Double, ByVal LonK As Double, ByVal LatK As Double, _
+    ByVal TwistK As Double, ByVal BendK As Double, _
+    ByVal lonStatic As Double, ByVal latStatic As Double, _
+    ByVal BendScale As Double, ByVal LonBias As Double, _
+    ByVal LonExponent As Double, ByVal TransK As Double, _
+    ByVal SegmentCount As Long) As Boolean
+    CBS_Valid = (Fz > 0# And a > 0# And lonMu > 0# And latMu > 0# And _
+        bs > 0# And LonK > 0# And LatK > 0# And TwistK > 0# And _
+        BendK > 0# And lonStatic >= 0# And latStatic >= 0# And _
+        BendScale >= 0# And Abs(LonBias) <= 1# And _
+        LonExponent >= 1# And LonExponent <= 5# And TransK >= 0# And _
+        SegmentCount >= 2 And SegmentCount <= 1000)
+End Function
+
+' Same actual longitudinal slip ratio as the existing longitudinal model.
+' The source UDF accepts normalized cpx; SlipScale=1 makes cpx=|slip|.
+
+' The fitted camber deformation is now resolved by Module22 per bristle.
+' Never translate slip angle here; that would apply the camber twice.
+Private Function CBS_Pure(ByVal Fz As Double, ByVal a As Double, _
+    ByVal lonSlip As Double, ByVal LatAngle As Double, _
+    ByVal lonMu As Double, ByVal latMu As Double, _
+    ByVal bs As Double, ByVal LonK As Double, ByVal LatK As Double, _
+    ByVal TwistK As Double, ByVal BendK As Double, _
+    ByVal lonStatic As Double, ByVal latStatic As Double, _
+    ByVal LonMult As Double, ByVal LatMult As Double, _
+    ByVal BendScale As Double, ByVal LonBias As Double, _
+    ByVal LonExponent As Double, ByVal TransK As Double, _
+    ByRef FxPure As Double, ByRef FyPure As Double, _
+    ByRef MzPure As Double, _
+    ByVal SegmentCount As Long, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Boolean
+    Dim latResult As Variant
+    If Abs(lonSlip) > 1# Or Abs(LatAngle) > 45# Then Exit Function
+    FxPure = 0#: FyPure = 0#: MzPure = 0#
+    If Abs(lonSlip) > 0# Then
+        FxPure = LonTotalBrakingForce(Fz, a, lonMu, Abs(lonSlip), _
+            bs, LonK, IIf(lonSlip < 0#, -LonBias, LonBias), LonExponent, 1#, SegmentCount, _
+            lonStatic, LonMult)
+        If lonSlip < 0# Then FxPure = -FxPure
+    End If
+    ' Camber thrust can exist at zero steering slip.
+    If Abs(LatAngle) > 0# Or (CamberDeg <> 0# And StiffnessCamber <> 0#) Then
+        latResult = LatPolyMzTwStaticPoint(Fz, a, latMu, LatAngle, _
+            bs, LatK, TwistK, BendK, latStatic, LatMult, BendScale, _
+            TransK, SegmentCount, CamberDeg, StiffnessCamber, EffectiveRadius)
+        If IsError(latResult) Then Exit Function
+        If Not IsArray(latResult) Then Exit Function
+        FyPure = CDbl(latResult(2, 10))
+        MzPure = CDbl(latResult(2, 4))
+    End If
+    CBS_Pure = True
+End Function
+
+' Read exact pure-slip peak forces from existing WORKING sparse curves.
+' The peak may be at an 8-bristle transition just before a force drop.
+Private Function CBS_Peaks(ByVal Fz As Double, ByVal a As Double, _
+    ByVal maxLong As Double, ByVal maxAngle As Double, _
+    ByVal lonMu As Double, ByVal latMu As Double, _
+    ByVal bs As Double, ByVal LonK As Double, ByVal LatK As Double, _
+    ByVal TwistK As Double, ByVal BendK As Double, _
+    ByVal lonStatic As Double, ByVal latStatic As Double, _
+    ByVal LonMult As Double, ByVal LatMult As Double, _
+    ByVal BendScale As Double, ByVal LonBias As Double, _
+    ByVal LonExponent As Double, ByVal TransK As Double, _
+    ByRef FxPeak As Double, ByRef FyPeak As Double, _
+    ByVal SegmentCount As Long, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Boolean
+    Dim lonPoints As Variant, latPoints As Variant, i As Long
+    Dim value As Double
+    If maxLong <= 0# Or maxLong > 1# Or _
+        maxAngle <= 0# Or maxAngle > 45# Then Exit Function
+    lonPoints = LonCurvePoints(Fz, a, lonMu, bs, LonK, LonBias, _
+        LonExponent, SegmentCount, lonStatic, LonMult, maxLong)
+    If IsError(lonPoints) Then Exit Function
+    If Not IsArray(lonPoints) Then Exit Function
+    FxPeak = 0#
+    For i = 2 To UBound(lonPoints, 1)
+        value = Abs(CDbl(lonPoints(i, 6)))
+        If value > FxPeak Then FxPeak = value
+    Next i
+    lonPoints = LonCurvePoints(Fz, a, lonMu, bs, LonK, -LonBias, _
+        LonExponent, SegmentCount, lonStatic, LonMult, maxLong)
+    If IsError(lonPoints) Then Exit Function
+    If Not IsArray(lonPoints) Then Exit Function
+    For i = 2 To UBound(lonPoints, 1)
+        value = Abs(CDbl(lonPoints(i, 6)))
+        If value > FxPeak Then FxPeak = value
+    Next i
+    latPoints = LatPolyMzTwStaticTransitions(Fz, a, latMu, _
+        bs, LatK, TwistK, BendK, latStatic, LatMult, BendScale, _
+        TransK, maxAngle, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius)
+    If IsError(latPoints) Then Exit Function
+    If Not IsArray(latPoints) Then Exit Function
+    FyPeak = 0#
+    For i = 2 To UBound(latPoints, 1)
+        value = Abs(CDbl(latPoints(i, 10)))
+        If value > FyPeak Then FyPeak = value
+    Next i
+    CBS_Peaks = (FxPeak > 0# And FyPeak > 0#)
+End Function
+
+Private Sub CBS_Limit(ByVal FxPure As Double, ByVal FyPure As Double, _
+    ByVal MzPure As Double, ByVal FxPeak As Double, _
+    ByVal FyPeak As Double, ByRef fX As Double, _
+    ByRef fY As Double, ByRef Mz As Double, _
+    ByRef utilization As Double, ByRef factor As Double)
+    utilization = Sqr((FxPure / FxPeak) ^ 2 + (FyPure / FyPeak) ^ 2)
+    factor = 1#
+    If utilization > 1# Then factor = 1# / utilization
+    fX = FxPure * factor
+    fY = FyPure * factor
+    Mz = MzPure * factor
+End Sub
+
+Private Sub CBS_Header(ByRef v() As Variant)
+    v(1, 1) = "Longitudinal slip ratio (actual)"
+    v(1, 2) = "Lateral slip angle (degrees)"
+    v(1, 3) = "Combined Fx (N)"
+    v(1, 4) = "Combined Fy (N)"
+    v(1, 5) = "Combined signed Mz (Nm)"
+    v(1, 6) = "Combined longitudinal coefficient"
+    v(1, 7) = "Combined lateral coefficient"
+    v(1, 8) = "Combined |Mz| (Nm)"
+    v(1, 9) = "Raw ellipse utilization"
+    v(1, 10) = "Combined force multiplier"
+    v(1, 11) = "Pure longitudinal Fx (N)"
+    v(1, 12) = "Pure lateral Fy (N)"
+    v(1, 13) = "Pure lateral signed Mz (Nm)"
+    v(1, 14) = "Longitudinal peak |Fx| (N)"
+    v(1, 15) = "Lateral peak |Fy| (N)"
+    v(1, 16) = "Ellipse utilization after limiting"
+    v(1, 17) = "Method"
+End Sub
+
+Private Function CBS_Row(ByRef v() As Variant, ByVal rowId As Long, _
+    ByVal Fz As Double, ByVal a As Double, _
+    ByVal lonSlip As Double, ByVal LatAngle As Double, _
+    ByVal lonMu As Double, ByVal latMu As Double, _
+    ByVal bs As Double, ByVal LonK As Double, ByVal LatK As Double, _
+    ByVal TwistK As Double, ByVal BendK As Double, _
+    ByVal lonStatic As Double, ByVal latStatic As Double, _
+    ByVal LonMult As Double, ByVal LatMult As Double, _
+    ByVal BendScale As Double, ByVal LonBias As Double, _
+    ByVal LonExponent As Double, ByVal TransK As Double, _
+    ByVal FxPeak As Double, ByVal FyPeak As Double, _
+    ByVal SegmentCount As Long, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Boolean
+    Dim FxPure As Double, FyPure As Double, MzPure As Double
+    Dim fX As Double, fY As Double, Mz As Double
+    Dim utilization As Double, factor As Double
+    If Not CBS_Pure(Fz, a, lonSlip, LatAngle, lonMu, latMu, _
+        bs, LonK, LatK, TwistK, BendK, lonStatic, latStatic, _
+        LonMult, LatMult, BendScale, LonBias, LonExponent, TransK, _
+        FxPure, FyPure, MzPure, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius) Then Exit Function
+    Call CBS_Limit(FxPure, FyPure, MzPure, FxPeak, FyPeak, _
+        fX, fY, Mz, utilization, factor)
+    v(rowId, 1) = lonSlip
+    v(rowId, 2) = LatAngle
+    v(rowId, 3) = fX
+    v(rowId, 4) = fY
+    v(rowId, 5) = Mz
+    v(rowId, 6) = fX / Fz
+    v(rowId, 7) = fY / Fz
+    v(rowId, 8) = Abs(Mz)
+    v(rowId, 9) = utilization
+    v(rowId, 10) = factor
+    v(rowId, 11) = FxPure
+    v(rowId, 12) = FyPure
+    v(rowId, 13) = MzPure
+    v(rowId, 14) = FxPeak
+    v(rowId, 15) = FyPeak
+    v(rowId, 16) = utilization * factor
+    v(rowId, 17) = "Pure curves + global ellipse limit"
+    CBS_Row = True
+End Function
+
+Private Function CBS_BaseValid(ByVal Fz As Double, ByVal a As Double, _
+    ByVal lonSlip As Double, ByVal LatAngle As Double, _
+    ByVal lonMu As Double, ByVal latMu As Double, _
+    ByVal bs As Double, ByVal LonK As Double, ByVal LatK As Double, _
+    ByVal TwistK As Double, ByVal BendK As Double, _
+    ByVal lonStatic As Double, ByVal latStatic As Double, _
+    ByVal BendScale As Double, ByVal LonBias As Double, _
+    ByVal LonExponent As Double, ByVal TransK As Double, _
+    ByVal SegmentCount As Long) As Boolean
+    CBS_BaseValid = CBS_Valid(Fz, a, lonMu, latMu, bs, LonK, LatK, _
+        TwistK, BendK, lonStatic, latStatic, BendScale, LonBias, _
+        LonExponent, TransK, SegmentCount) And Abs(lonSlip) <= 1# And _
+        Abs(LatAngle) <= 45#
+End Function
+
+' Export clean ellipse data. No bristle solver or static spikes introduced.
+' The demand sweep is a separate function; it is not a capacity boundary.
+Private Function CBS_Envelope(ByVal Fz As Double, ByVal fxCap As Double, _
+    ByVal fyCap As Double, ByVal PointCount As Long, _
+    ByVal modeText As String) As Variant
+    Dim v() As Variant, i As Long, phi As Double
+    ReDim v(1 To PointCount + 2, 1 To 9)
+    v(1, 1) = "Force direction (degrees)"
+    v(1, 2) = "Long slip not implied"
+    v(1, 3) = "Lat angle not implied"
+    v(1, 4) = "Fx capacity (N)"
+    v(1, 5) = "Fy capacity (N)"
+    v(1, 6) = "Longitudinal friction coefficient"
+    v(1, 7) = "Lateral friction coefficient"
+    v(1, 8) = "Mz not implied"
+    v(1, 9) = "Envelope type"
+    For i = 0 To PointCount
+        phi = 2# * CBS_PI * i / PointCount
+        v(i + 2, 1) = 360# * i / PointCount
+        v(i + 2, 2) = CVErr(xlErrNA)
+        v(i + 2, 3) = CVErr(xlErrNA)
+        v(i + 2, 4) = fxCap * Cos(phi)
+        v(i + 2, 5) = fyCap * Sin(phi)
+        v(i + 2, 6) = CDbl(v(i + 2, 4)) / Fz
+        v(i + 2, 7) = CDbl(v(i + 2, 5)) / Fz
+        v(i + 2, 8) = CVErr(xlErrNA)
+        v(i + 2, 9) = modeText
+    Next i
+    CBS_Envelope = v
+End Function
+
+Public Function CombinedBrushPoint( _
+    ByVal Fz As Double, _
+    ByVal a As Double, _
+    ByVal LongSlip As Double, _
+    ByVal LatAngle As Double, _
+    ByVal LonSlideMu As Double, _
+    ByVal LatSlideMu As Double, _
+    ByVal BristleScale As Double, _
+    ByVal LonCarcassK As Double, _
+    ByVal LatCarcassK As Double, _
+    ByVal TwistK As Double, _
+    ByVal BendK As Double, _
+    ByVal LonStaticMu As Double, _
+    ByVal LatStaticMu As Double, _
+    ByVal LonStaticMult As Double, _
+    ByVal LatStaticMult As Double, _
+    ByVal LatBendScale As Double, _
+    Optional ByVal LonBias As Double = 0#, _
+    Optional ByVal LonExponent As Double = 2#, _
+    Optional ByVal TranslateK As Double = 0#, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+    Dim v(1 To 2, 1 To CBS_NCOL) As Variant
+    Dim fxMax As Double, fyMax As Double
+    If Not CBS_BaseValid(Fz, a, LongSlip, LatAngle, _
+        LonSlideMu, LatSlideMu, BristleScale, LonCarcassK, _
+        LatCarcassK, TwistK, BendK, LonStaticMu, LatStaticMu, _
+        LatBendScale, LonBias, LonExponent, TranslateK, SegmentCount) Then
+        CombinedBrushPoint = CVErr(xlErrNum)
+        Exit Function
+    End If
+    If Not CBS_Peaks(Fz, a, 1#, 45#, LonSlideMu, LatSlideMu, _
+        BristleScale, LonCarcassK, LatCarcassK, TwistK, BendK, _
+        LonStaticMu, LatStaticMu, LonStaticMult, LatStaticMult, _
+        LatBendScale, LonBias, LonExponent, TranslateK, fxMax, fyMax, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius) Then
+        CombinedBrushPoint = CVErr(xlErrNum)
+        Exit Function
+    End If
+    Call CBS_Header(v)
+    If Not CBS_Row(v, 2, Fz, a, LongSlip, LatAngle, _
+        LonSlideMu, LatSlideMu, BristleScale, LonCarcassK, _
+        LatCarcassK, TwistK, BendK, LonStaticMu, LatStaticMu, _
+        LonStaticMult, LatStaticMult, LatBendScale, LonBias, _
+        LonExponent, TranslateK, fxMax, fyMax, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius) Then
+        CombinedBrushPoint = CVErr(xlErrNum)
+        Exit Function
+    End If
+    CombinedBrushPoint = v
+End Function
+
+Public Function CombinedBrushElements( _
+    ByVal Fz As Double, _
+    ByVal a As Double, _
+    ByVal LongSlip As Double, _
+    ByVal LatAngle As Double, _
+    ByVal LonSlideMu As Double, _
+    ByVal LatSlideMu As Double, _
+    ByVal BristleScale As Double, _
+    ByVal LonCarcassK As Double, _
+    ByVal LatCarcassK As Double, _
+    ByVal TwistK As Double, _
+    ByVal BendK As Double, _
+    ByVal LonStaticMu As Double, _
+    ByVal LatStaticMu As Double, _
+    ByVal LonStaticMult As Double, _
+    ByVal LatStaticMult As Double, _
+    ByVal LatBendScale As Double, _
+    Optional ByVal LonBias As Double = 0#, _
+    Optional ByVal LonExponent As Double = 2#, _
+    Optional ByVal TranslateK As Double = 0#, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+    Dim v() As Variant
+    Dim latDetail As Variant, i As Long
+    Dim dx As Double, posX As Double, lonNormal As Double
+    Dim effectiveSlip As Double, lonElastic As Double, lonCap As Double
+    Dim lonPure As Double, latPure As Double, lonExtra As Double
+    Dim staticRatio As Double, lonThreshold As Long
+    Dim fxMax As Double, fyMax As Double
+    Dim FxPure As Double, FyPure As Double, MzPure As Double
+    Dim fX As Double, fY As Double, Mz As Double
+    Dim utilization As Double, factor As Double
+    If Not CBS_BaseValid(Fz, a, LongSlip, LatAngle, _
+        LonSlideMu, LatSlideMu, BristleScale, LonCarcassK, _
+        LatCarcassK, TwistK, BendK, LonStaticMu, LatStaticMu, _
+        LatBendScale, LonBias, LonExponent, TranslateK, SegmentCount) Then
+        CombinedBrushElements = CVErr(xlErrNum)
+        Exit Function
+    End If
+    If Not CBS_Peaks(Fz, a, 1#, 45#, LonSlideMu, LatSlideMu, _
+        BristleScale, LonCarcassK, LatCarcassK, TwistK, BendK, _
+        LonStaticMu, LatStaticMu, LonStaticMult, LatStaticMult, _
+        LatBendScale, LonBias, LonExponent, TranslateK, fxMax, fyMax, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius) Then
+        CombinedBrushElements = CVErr(xlErrNum)
+        Exit Function
+    End If
+    If Not CBS_Pure(Fz, a, LongSlip, LatAngle, LonSlideMu, LatSlideMu, _
+        BristleScale, LonCarcassK, LatCarcassK, TwistK, BendK, _
+        LonStaticMu, LatStaticMu, LonStaticMult, LatStaticMult, _
+        LatBendScale, LonBias, LonExponent, TranslateK, _
+        FxPure, FyPure, MzPure, SegmentCount, _
+            CamberDeg, StiffnessCamber, EffectiveRadius) Then
+        CombinedBrushElements = CVErr(xlErrNum)
+        Exit Function
+    End If
+    Call CBS_Limit(FxPure, FyPure, MzPure, fxMax, fyMax, _
+        fX, fY, Mz, utilization, factor)
+    latDetail = LatPolyMzTwStaticElementDetail(Fz, a, LatSlideMu, _
+        LatAngle, BristleScale, LatCarcassK, TwistK, BendK, _
+        LatStaticMu, LatStaticMult, LatBendScale, TranslateK, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius)
+    If IsError(latDetail) Then
+        CombinedBrushElements = CVErr(xlErrNum)
+        Exit Function
+    End If
+    If Not IsArray(latDetail) Then
+        CombinedBrushElements = CVErr(xlErrNum)
+        Exit Function
+    End If
+    ReDim v(1 To SegmentCount + 1, 1 To 15)
+    v(1, 1) = "Bristle index"
+    v(1, 2) = "Position x (m)"
+    v(1, 3) = "Lateral source normal load (N)"
+    v(1, 4) = "Independent longitudinal Fx (N)"
+    v(1, 5) = "Independent lateral Fy (N)"
+    v(1, 6) = "Ellipse-limited Fx (N)"
+    v(1, 7) = "Ellipse-limited Fy (N)"
+    v(1, 8) = "Ellipse-limited Mz contribution (Nm)"
+    v(1, 9) = "Longitudinal slide state (0/1)"
+    v(1, 10) = "Lateral slide state (0/1)"
+    v(1, 11) = "Independent longitudinal slide cap (N)"
+    v(1, 12) = "Independent lateral slide cap (N)"
+    v(1, 13) = "Extra static longitudinal Fx (N)"
+    v(1, 14) = "Extra static lateral Fy (N)"
+    v(1, 15) = "Shared global ellipse reduction factor"
+    dx = 2# * a / SegmentCount
+    effectiveSlip = Abs(LongSlip)
+    If LonStaticMult > 0# Then effectiveSlip = effectiveSlip / LonStaticMult
+    staticRatio = 1#
+    If LonStaticMu > LonSlideMu Then staticRatio = LonStaticMu / LonSlideMu
+    For i = 1 To SegmentCount
+        posX = -a + (i - 0.5) * dx
+        lonNormal = LonElementNormalLoad(i, SegmentCount, Fz, IIf(LongSlip < 0#, -LonBias, LonBias), LonExponent)
+        lonCap = LonSlideMu * lonNormal
+        lonElastic = effectiveSlip * BristleScale * LonCarcassK * _
+            (a - posX) * dx
+        lonThreshold = 0
+        lonExtra = 0#
+        If lonElastic >= lonCap Then
+            lonPure = lonCap
+            lonThreshold = 1
+        Else
+            lonPure = lonElastic * staticRatio
+            lonExtra = lonElastic * (staticRatio - 1#)
+        End If
+        If LongSlip < 0# Then
+            lonPure = -lonPure
+            lonExtra = -lonExtra
+        End If
+        latPure = CDbl(latDetail(i + 1, 14))
+        v(i + 1, 1) = i
+        v(i + 1, 2) = posX
+        v(i + 1, 3) = CDbl(latDetail(i + 1, 3))
+        v(i + 1, 4) = lonPure
+        v(i + 1, 5) = latPure
+        v(i + 1, 6) = lonPure * factor
+        v(i + 1, 7) = latPure * factor
+        v(i + 1, 8) = posX * latPure * factor
+        v(i + 1, 9) = lonThreshold
+        v(i + 1, 10) = latDetail(i + 1, 10)
+        v(i + 1, 11) = lonCap
+        v(i + 1, 12) = latDetail(i + 1, 4)
+        v(i + 1, 13) = lonExtra
+        v(i + 1, 14) = latDetail(i + 1, 13)
+        v(i + 1, 15) = factor
+    Next i
+    CombinedBrushElements = v
+End Function
+
+Public Function CombinedBrushEllipse( _
+    ByVal Fz As Double, _
+    ByVal a As Double, _
+    ByVal LongSlip As Double, _
+    ByVal LatAngle As Double, _
+    ByVal LonSlideMu As Double, _
+    ByVal LatSlideMu As Double, _
+    ByVal BristleScale As Double, _
+    ByVal LonCarcassK As Double, _
+    ByVal LatCarcassK As Double, _
+    ByVal TwistK As Double, _
+    ByVal BendK As Double, _
+    ByVal LonStaticMu As Double, _
+    ByVal LatStaticMu As Double, _
+    ByVal LonStaticMult As Double, _
+    ByVal LatStaticMult As Double, _
+    ByVal LatBendScale As Double, _
+    Optional ByVal LonBias As Double = 0#, _
+    Optional ByVal LonExponent As Double = 2#, _
+    Optional ByVal TranslateK As Double = 0#, _
+    Optional ByVal PointCount As Long = 72, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+    Dim fxMax As Double, fyMax As Double
+    If Not CBS_Valid(Fz, a, LonSlideMu, LatSlideMu, BristleScale, LonCarcassK, _
+        LatCarcassK, TwistK, BendK, LonStaticMu, LatStaticMu, _
+        LatBendScale, LonBias, LonExponent, TranslateK, SegmentCount) Or _
+        LongSlip <= 0# Or LongSlip > 1# Or _
+        LatAngle <= 0# Or LatAngle > 45# Or _
+        PointCount < 8 Or PointCount > 720 Then
+        CombinedBrushEllipse = CVErr(xlErrNum)
+        Exit Function
+    End If
+    If Not CBS_Peaks(Fz, a, LongSlip, LatAngle, LonSlideMu, LatSlideMu, _
+        BristleScale, LonCarcassK, LatCarcassK, TwistK, BendK, _
+        LonStaticMu, LatStaticMu, LonStaticMult, LatStaticMult, _
+        LatBendScale, LonBias, LonExponent, TranslateK, fxMax, fyMax, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius) Then
+        CombinedBrushEllipse = CVErr(xlErrNum)
+        Exit Function
+    End If
+    CombinedBrushEllipse = CBS_Envelope(Fz, fxMax, fyMax, _
+        PointCount, "Peak pure-slip capacity estimate")
+End Function
+
+Public Function CombinedBrushSlidingEllipse( _
+    ByVal Fz As Double, _
+    ByVal a As Double, _
+    ByVal LongSlip As Double, _
+    ByVal LatAngle As Double, _
+    ByVal LonSlideMu As Double, _
+    ByVal LatSlideMu As Double, _
+    ByVal BristleScale As Double, _
+    ByVal LonCarcassK As Double, _
+    ByVal LatCarcassK As Double, _
+    ByVal TwistK As Double, _
+    ByVal BendK As Double, _
+    ByVal LonStaticMu As Double, _
+    ByVal LatStaticMu As Double, _
+    ByVal LonStaticMult As Double, _
+    ByVal LatStaticMult As Double, _
+    ByVal LatBendScale As Double, _
+    Optional ByVal LonBias As Double = 0#, _
+    Optional ByVal LonExponent As Double = 2#, _
+    Optional ByVal TranslateK As Double = 0#, _
+    Optional ByVal PointCount As Long = 72, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+    Dim fxMax As Double, fyMax As Double
+    If Not CBS_Valid(Fz, a, LonSlideMu, LatSlideMu, BristleScale, LonCarcassK, _
+        LatCarcassK, TwistK, BendK, LonStaticMu, LatStaticMu, _
+        LatBendScale, LonBias, LonExponent, TranslateK, SegmentCount) Or _
+        LongSlip <= 0# Or LongSlip > 1# Or _
+        LatAngle <= 0# Or LatAngle > 45# Or _
+        PointCount < 8 Or PointCount > 720 Then
+        CombinedBrushSlidingEllipse = CVErr(xlErrNum)
+        Exit Function
+    End If
+    fxMax = Fz * LonSlideMu
+    fyMax = Fz * LatSlideMu
+    CombinedBrushSlidingEllipse = CBS_Envelope(Fz, fxMax, fyMax, _
+        PointCount, "Sliding friction reference")
+End Function
+
+Public Function CombinedBrushDemandSweep( _
+    ByVal Fz As Double, _
+    ByVal a As Double, _
+    ByVal LongSlip As Double, _
+    ByVal LatAngle As Double, _
+    ByVal LonSlideMu As Double, _
+    ByVal LatSlideMu As Double, _
+    ByVal BristleScale As Double, _
+    ByVal LonCarcassK As Double, _
+    ByVal LatCarcassK As Double, _
+    ByVal TwistK As Double, _
+    ByVal BendK As Double, _
+    ByVal LonStaticMu As Double, _
+    ByVal LatStaticMu As Double, _
+    ByVal LonStaticMult As Double, _
+    ByVal LatStaticMult As Double, _
+    ByVal LatBendScale As Double, _
+    Optional ByVal LonBias As Double = 0#, _
+    Optional ByVal LonExponent As Double = 2#, _
+    Optional ByVal TranslateK As Double = 0#, _
+    Optional ByVal PointCount As Long = 72, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+    Dim v() As Variant, i As Long, directionRad As Double
+    Dim slipX As Double, angleY As Double
+    Dim fxMax As Double, fyMax As Double
+    Dim FxPure As Double, FyPure As Double, MzPure As Double
+    Dim fX As Double, fY As Double, Mz As Double
+    Dim utilization As Double, factor As Double
+    If Not CBS_Valid(Fz, a, LonSlideMu, LatSlideMu, BristleScale, LonCarcassK, _
+        LatCarcassK, TwistK, BendK, LonStaticMu, LatStaticMu, _
+        LatBendScale, LonBias, LonExponent, TranslateK, SegmentCount) Or _
+        LongSlip <= 0# Or LongSlip > 1# Or _
+        LatAngle <= 0# Or LatAngle > 45# Or _
+        PointCount < 8 Or PointCount > 720 Then
+        CombinedBrushDemandSweep = CVErr(xlErrNum)
+        Exit Function
+    End If
+    If Not CBS_Peaks(Fz, a, LongSlip, LatAngle, LonSlideMu, LatSlideMu, _
+        BristleScale, LonCarcassK, LatCarcassK, TwistK, BendK, _
+        LonStaticMu, LatStaticMu, LonStaticMult, LatStaticMult, _
+        LatBendScale, LonBias, LonExponent, TranslateK, fxMax, fyMax, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius) Then
+        CombinedBrushDemandSweep = CVErr(xlErrNum)
+        Exit Function
+    End If
+    ReDim v(1 To PointCount + 2, 1 To 9)
+    v(1, 1) = "Slip-input direction (degrees)"
+    v(1, 2) = "Longitudinal slip ratio"
+    v(1, 3) = "Lateral slip angle (deg)"
+    v(1, 4) = "Fx (N)"
+    v(1, 5) = "Fy (N)"
+    v(1, 6) = "Longitudinal friction coefficient"
+    v(1, 7) = "Lateral friction coefficient"
+    v(1, 8) = "Signed Mz (Nm)"
+    v(1, 9) = "Raw ellipse utilization"
+    For i = 0 To PointCount
+        directionRad = 2# * CBS_PI * i / PointCount
+        slipX = LongSlip * Cos(directionRad)
+        angleY = Atn(Tan(LatAngle * CBS_PI / 180#) * _
+            Sin(directionRad)) * 180# / CBS_PI
+        If Abs(slipX) < 0.0000000000001 Then slipX = 0#
+        If Abs(angleY) < 0.0000000000001 Then angleY = 0#
+        If Not CBS_Pure(Fz, a, slipX, angleY, LonSlideMu, LatSlideMu, _
+            BristleScale, LonCarcassK, LatCarcassK, TwistK, BendK, _
+            LonStaticMu, LatStaticMu, LonStaticMult, LatStaticMult, _
+            LatBendScale, LonBias, LonExponent, TranslateK, _
+            FxPure, FyPure, MzPure, SegmentCount, _
+            CamberDeg, StiffnessCamber, EffectiveRadius) Then
+            CombinedBrushDemandSweep = CVErr(xlErrNum)
+            Exit Function
+        End If
+        Call CBS_Limit(FxPure, FyPure, MzPure, fxMax, fyMax, _
+            fX, fY, Mz, utilization, factor)
+        v(i + 2, 1) = 360# * i / PointCount
+        v(i + 2, 2) = slipX
+        v(i + 2, 3) = angleY
+        v(i + 2, 4) = fX
+        v(i + 2, 5) = fY
+        v(i + 2, 6) = fX / Fz
+        v(i + 2, 7) = fY / Fz
+        v(i + 2, 8) = Mz
+        v(i + 2, 9) = utilization
+    Next i
+    CombinedBrushDemandSweep = v
+End Function
+
+Public Function CombinedBrushRawDemandSweep( _
+    ByVal Fz As Double, _
+    ByVal a As Double, _
+    ByVal LongSlip As Double, _
+    ByVal LatAngle As Double, _
+    ByVal LonSlideMu As Double, _
+    ByVal LatSlideMu As Double, _
+    ByVal BristleScale As Double, _
+    ByVal LonCarcassK As Double, _
+    ByVal LatCarcassK As Double, _
+    ByVal TwistK As Double, _
+    ByVal BendK As Double, _
+    ByVal LonStaticMu As Double, _
+    ByVal LatStaticMu As Double, _
+    ByVal LonStaticMult As Double, _
+    ByVal LatStaticMult As Double, _
+    ByVal LatBendScale As Double, _
+    Optional ByVal LonBias As Double = 0#, _
+    Optional ByVal LonExponent As Double = 2#, _
+    Optional ByVal TranslateK As Double = 0#, _
+    Optional ByVal PointCount As Long = 72, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+    Dim v() As Variant, i As Long, directionRad As Double
+    Dim slipX As Double, angleY As Double
+    Dim fxMax As Double, fyMax As Double
+    Dim FxPure As Double, FyPure As Double, MzPure As Double
+    Dim fX As Double, fY As Double, Mz As Double
+    Dim utilization As Double, factor As Double
+    If Not CBS_Valid(Fz, a, LonSlideMu, LatSlideMu, BristleScale, LonCarcassK, _
+        LatCarcassK, TwistK, BendK, LonStaticMu, LatStaticMu, _
+        LatBendScale, LonBias, LonExponent, TranslateK, SegmentCount) Or _
+        LongSlip <= 0# Or LongSlip > 1# Or _
+        LatAngle <= 0# Or LatAngle > 45# Or _
+        PointCount < 8 Or PointCount > 720 Then
+        CombinedBrushRawDemandSweep = CVErr(xlErrNum)
+        Exit Function
+    End If
+    If Not CBS_Peaks(Fz, a, LongSlip, LatAngle, LonSlideMu, LatSlideMu, _
+        BristleScale, LonCarcassK, LatCarcassK, TwistK, BendK, _
+        LonStaticMu, LatStaticMu, LonStaticMult, LatStaticMult, _
+        LatBendScale, LonBias, LonExponent, TranslateK, fxMax, fyMax, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius) Then
+        CombinedBrushRawDemandSweep = CVErr(xlErrNum)
+        Exit Function
+    End If
+    ReDim v(1 To PointCount + 2, 1 To 9)
+    v(1, 1) = "Slip-input direction (degrees)"
+    v(1, 2) = "Longitudinal slip ratio"
+    v(1, 3) = "Lateral slip angle (deg)"
+    v(1, 4) = "Fx (N)"
+    v(1, 5) = "Fy (N)"
+    v(1, 6) = "Longitudinal friction coefficient"
+    v(1, 7) = "Lateral friction coefficient"
+    v(1, 8) = "Signed Mz (Nm)"
+    v(1, 9) = "Raw ellipse utilization"
+    For i = 0 To PointCount
+        directionRad = 2# * CBS_PI * i / PointCount
+        slipX = LongSlip * Cos(directionRad)
+        angleY = Atn(Tan(LatAngle * CBS_PI / 180#) * _
+            Sin(directionRad)) * 180# / CBS_PI
+        If Abs(slipX) < 0.0000000000001 Then slipX = 0#
+        If Abs(angleY) < 0.0000000000001 Then angleY = 0#
+        If Not CBS_Pure(Fz, a, slipX, angleY, LonSlideMu, LatSlideMu, _
+            BristleScale, LonCarcassK, LatCarcassK, TwistK, BendK, _
+            LonStaticMu, LatStaticMu, LonStaticMult, LatStaticMult, _
+            LatBendScale, LonBias, LonExponent, TranslateK, _
+            FxPure, FyPure, MzPure, SegmentCount, _
+            CamberDeg, StiffnessCamber, EffectiveRadius) Then
+            CombinedBrushRawDemandSweep = CVErr(xlErrNum)
+            Exit Function
+        End If
+        Call CBS_Limit(FxPure, FyPure, MzPure, fxMax, fyMax, _
+            fX, fY, Mz, utilization, factor)
+        fX = FxPure
+        fY = FyPure
+        Mz = MzPure
+        v(i + 2, 1) = 360# * i / PointCount
+        v(i + 2, 2) = slipX
+        v(i + 2, 3) = angleY
+        v(i + 2, 4) = fX
+        v(i + 2, 5) = fY
+        v(i + 2, 6) = fX / Fz
+        v(i + 2, 7) = fY / Fz
+        v(i + 2, 8) = Mz
+        v(i + 2, 9) = utilization
+    Next i
+    CombinedBrushRawDemandSweep = v
+End Function
+
+Public Function CombinedBrushLongSweep( _
+    ByVal Fz As Double, _
+    ByVal a As Double, _
+    ByVal LongSlip As Double, _
+    ByVal LatAngle As Double, _
+    ByVal LonSlideMu As Double, _
+    ByVal LatSlideMu As Double, _
+    ByVal BristleScale As Double, _
+    ByVal LonCarcassK As Double, _
+    ByVal LatCarcassK As Double, _
+    ByVal TwistK As Double, _
+    ByVal BendK As Double, _
+    ByVal LonStaticMu As Double, _
+    ByVal LatStaticMu As Double, _
+    ByVal LonStaticMult As Double, _
+    ByVal LatStaticMult As Double, _
+    ByVal LatBendScale As Double, _
+    Optional ByVal LonBias As Double = 0#, _
+    Optional ByVal LonExponent As Double = 2#, _
+    Optional ByVal TranslateK As Double = 0#, _
+    Optional ByVal LongStep As Double = 0.0025, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+    Dim v() As Variant, nSteps As Long, extraEnd As Long
+    Dim i As Long, sweepValue As Double
+    Dim fxMax As Double, fyMax As Double
+    If Not CBS_BaseValid(Fz, a, 0#, LatAngle, LonSlideMu, _
+        LatSlideMu, BristleScale, LonCarcassK, LatCarcassK, TwistK, _
+        BendK, LonStaticMu, LatStaticMu, LatBendScale, LonBias, _
+        LonExponent, TranslateK, SegmentCount) Or LongSlip <= 0# Or LongSlip > 1# Or _
+        LongStep <= 0# Or LongStep > LongSlip Then
+        CombinedBrushLongSweep = CVErr(xlErrNum)
+        Exit Function
+    End If
+    nSteps = CLng(Int(LongSlip / LongStep))
+    extraEnd = 0
+    If Abs(nSteps * LongStep - LongSlip) > 0.000000000001 Then extraEnd = 1
+    If nSteps + extraEnd > 2000 Then
+        CombinedBrushLongSweep = CVErr(xlErrNum)
+        Exit Function
+    End If
+    If Not CBS_Peaks(Fz, a, 1#, 45#, LonSlideMu, LatSlideMu, _
+        BristleScale, LonCarcassK, LatCarcassK, TwistK, BendK, _
+        LonStaticMu, LatStaticMu, LonStaticMult, LatStaticMult, _
+        LatBendScale, LonBias, LonExponent, TranslateK, fxMax, fyMax, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius) Then
+        CombinedBrushLongSweep = CVErr(xlErrNum)
+        Exit Function
+    End If
+    ReDim v(1 To nSteps + extraEnd + 2, 1 To CBS_NCOL)
+    Call CBS_Header(v)
+    For i = 0 To nSteps + extraEnd
+        sweepValue = i * LongStep
+        If i = nSteps + extraEnd Then sweepValue = LongSlip
+        If Not CBS_Row(v, i + 2, Fz, a, sweepValue, LatAngle, _
+        LonSlideMu, LatSlideMu, BristleScale, LonCarcassK, _
+        LatCarcassK, TwistK, BendK, LonStaticMu, LatStaticMu, _
+        LonStaticMult, LatStaticMult, LatBendScale, LonBias, _
+        LonExponent, TranslateK, fxMax, fyMax, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius) Then
+            CombinedBrushLongSweep = CVErr(xlErrNum)
+            Exit Function
+        End If
+    Next i
+    CombinedBrushLongSweep = v
+End Function
+
+Public Function CombinedBrushAngleSweep( _
+    ByVal Fz As Double, _
+    ByVal a As Double, _
+    ByVal LongSlip As Double, _
+    ByVal LatAngle As Double, _
+    ByVal LonSlideMu As Double, _
+    ByVal LatSlideMu As Double, _
+    ByVal BristleScale As Double, _
+    ByVal LonCarcassK As Double, _
+    ByVal LatCarcassK As Double, _
+    ByVal TwistK As Double, _
+    ByVal BendK As Double, _
+    ByVal LonStaticMu As Double, _
+    ByVal LatStaticMu As Double, _
+    ByVal LonStaticMult As Double, _
+    ByVal LatStaticMult As Double, _
+    ByVal LatBendScale As Double, _
+    Optional ByVal LonBias As Double = 0#, _
+    Optional ByVal LonExponent As Double = 2#, _
+    Optional ByVal TranslateK As Double = 0#, _
+    Optional ByVal AngleStep As Double = 0.1, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+    Dim v() As Variant, nSteps As Long, extraEnd As Long
+    Dim i As Long, sweepValue As Double
+    Dim fxMax As Double, fyMax As Double
+    If Not CBS_BaseValid(Fz, a, LongSlip, 0#, LonSlideMu, _
+        LatSlideMu, BristleScale, LonCarcassK, LatCarcassK, TwistK, _
+        BendK, LonStaticMu, LatStaticMu, LatBendScale, LonBias, _
+        LonExponent, TranslateK, SegmentCount) Or LatAngle <= 0# Or LatAngle > 45# Or _
+        AngleStep <= 0# Or AngleStep > LatAngle Then
+        CombinedBrushAngleSweep = CVErr(xlErrNum)
+        Exit Function
+    End If
+    nSteps = CLng(Int(LatAngle / AngleStep))
+    extraEnd = 0
+    If Abs(nSteps * AngleStep - LatAngle) > 0.000000000001 Then extraEnd = 1
+    If nSteps + extraEnd > 2000 Then
+        CombinedBrushAngleSweep = CVErr(xlErrNum)
+        Exit Function
+    End If
+    If Not CBS_Peaks(Fz, a, 1#, 45#, LonSlideMu, LatSlideMu, _
+        BristleScale, LonCarcassK, LatCarcassK, TwistK, BendK, _
+        LonStaticMu, LatStaticMu, LonStaticMult, LatStaticMult, _
+        LatBendScale, LonBias, LonExponent, TranslateK, fxMax, fyMax, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius) Then
+        CombinedBrushAngleSweep = CVErr(xlErrNum)
+        Exit Function
+    End If
+    ReDim v(1 To nSteps + extraEnd + 2, 1 To CBS_NCOL)
+    Call CBS_Header(v)
+    For i = 0 To nSteps + extraEnd
+        sweepValue = i * AngleStep
+        If i = nSteps + extraEnd Then sweepValue = LatAngle
+        If Not CBS_Row(v, i + 2, Fz, a, LongSlip, sweepValue, _
+        LonSlideMu, LatSlideMu, BristleScale, LonCarcassK, _
+        LatCarcassK, TwistK, BendK, LonStaticMu, LatStaticMu, _
+        LonStaticMult, LatStaticMult, LatBendScale, LonBias, _
+        LonExponent, TranslateK, fxMax, fyMax, SegmentCount, _
+        CamberDeg, StiffnessCamber, EffectiveRadius) Then
+            CombinedBrushAngleSweep = CVErr(xlErrNum)
+            Exit Function
+        End If
+    Next i
+    CombinedBrushAngleSweep = v
+End Function
+
+' Optional: run once via Alt+F8 in Excel for argument descriptions.
+' This is NOT called from worksheet functions.
+Private Function CBS_Help(ByVal xDescription As String, _
+    ByVal yDescription As String, ByVal extraText As String, _
+    ByVal includesExtra As Boolean) As Variant
+    Dim descriptions() As String, count As Long
+    count = 23
+    If includesExtra Then count = 24
+    ReDim descriptions(1 To count)
+    descriptions(1) = "Fz: vertical tire load (N)."
+    descriptions(2) = "a: contact-patch HALF-length in meters, not full 2a."
+    descriptions(3) = xDescription
+    descriptions(4) = yDescription
+    descriptions(5) = "LonSlidingFriction: longitudinal sliding coefficient."
+    descriptions(6) = "LatSlidingFriction: lateral sliding coefficient."
+    descriptions(7) = "BristleStiffnessScale (usually 1000)."
+    descriptions(8) = "LongitudinalCarcassStiffness."
+    descriptions(9) = "LateralCarcassStiffness."
+    descriptions(10) = "TwistCarcassStiffness."
+    descriptions(11) = "BendCarcassStiffness."
+    descriptions(12) = "LonStaticFriction (use your calibrated coefficient)."
+    descriptions(13) = "LatStaticFriction (use your calibrated coefficient)."
+    descriptions(14) = "LonStaticSlipMultiplier (fitted)."
+    descriptions(15) = "LatStaticSlipMultiplier (fitted)."
+    descriptions(16) = "LatBendComplianceScale (currently 1.55)."
+    descriptions(17) = "Optional LonPressureDistributionBias, -1 to +1."
+    descriptions(18) = "Optional LonPressureDistributionExponent, 1 to 5."
+    descriptions(19) = "Optional TranslationStiffness (0 disables)."
+    If includesExtra Then descriptions(20) = extraText
+    descriptions(count - 3) = "Optional SegmentCount (2..1000; default 8)."
+    descriptions(count - 2) = "Signed wheel-local CamberDeg (degrees; default 0)."
+    descriptions(count - 1) = "StiffnessCamber (0 disables)."
+    descriptions(count) = "EffectiveRadius (metres; needed for nonzero camber)."
+    CBS_Help = descriptions
+End Function
+
+
+
+
+' Exact plot levels may be passed as an Excel row/column range or an array.
+' Blank cells are ignored. Duplicate levels are collapsed, in first-seen order.
+' Explicit lists must contain at least one valid value, with at most 64.
+Private Function CBS_AddLevel(ByVal item As Variant, _
+    ByVal bound As Double, ByRef values() As Double, _
+    ByRef count As Long) As Boolean
+    Dim level As Double, i As Long
+    If IsError(item) Then Exit Function
+    If IsEmpty(item) Or IsNull(item) Then
+        CBS_AddLevel = True
+        Exit Function
+    End If
+    If VarType(item) = vbString Then
+        If Len(Trim$(CStr(item))) = 0 Then
+            CBS_AddLevel = True
+            Exit Function
+        End If
+    End If
+    If Not IsNumeric(item) Then Exit Function
+    level = CDbl(item)
+    If Abs(level) > bound + 0.000000001 Then Exit Function
+    If Abs(level) < 0.0000000001 Then level = 0#
+    For i = 1 To count
+        If Abs(values(i) - level) < 0.0000000001 Then
+            CBS_AddLevel = True
+            Exit Function
+        End If
+    Next i
+    If count >= 64 Then Exit Function
+    count = count + 1
+    ReDim Preserve values(1 To count)
+    values(count) = level
+    CBS_AddLevel = True
+End Function
+
+Private Function CBS_ParseLevels(ByVal inputList As Variant, _
+    ByVal bound As Double, ByRef values() As Double, _
+    ByRef count As Long) As Boolean
+    Dim src As Variant, item As Variant
+    count = 0
+    ReDim values(1 To 1)
+    If IsObject(inputList) Then
+        If TypeName(inputList) <> "Range" Then Exit Function
+        src = inputList.Value2
+    Else
+        src = inputList
+    End If
+    If IsArray(src) Then
+        For Each item In src
+            If Not CBS_AddLevel(item, bound, values, count) Then Exit Function
+        Next item
+    Else
+        If Not CBS_AddLevel(src, bound, values, count) Then Exit Function
+    End If
+    CBS_ParseLevels = (count > 0)
+End Function
+
+Private Sub CBS_RegularLevels(ByVal perSide As Long, _
+    ByVal maxValue As Double, ByRef values() As Double, _
+    ByRef count As Long)
+    Dim j As Long, fraction As Double, idx As Long
+    count = 2 * perSide + 1
+    ReDim values(1 To count)
+    For j = -perSide To perSide
+        idx = j + perSide + 1
+        If perSide = 0 Then
+            values(idx) = 0#
+        Else
+            fraction = Abs(j) / CDbl(perSide)
+            values(idx) = Sgn(j) * maxValue * fraction * fraction
+        End If
+    Next j
+End Sub
+
+' Merge ordinary sweep samples with the real bristle-release landmarks.
+' Sorted distinct samples permit different longitudinal/lateral row counts.
+Private Sub CBS_SweepAdd(ByRef samples() As Double, _
+    ByRef sampleCount As Long, ByVal value As Double)
+    Dim i As Long, pos As Long
+    For i = 1 To sampleCount
+        If Abs(samples(i) - value) < 0.000000000001 Then Exit Sub
+        If samples(i) > value Then Exit For
+    Next i
+    pos = i
+    sampleCount = sampleCount + 1
+    ReDim Preserve samples(1 To sampleCount)
+    For i = sampleCount To pos + 1 Step -1
+        samples(i) = samples(i - 1)
+    Next i
+    samples(pos) = value
+End Sub
+
+Private Sub CBS_CamberDirectSweep(ByVal maximum As Double, _
+    ByVal Steps As Long, ByVal sparsePoints As Variant, _
+    ByRef samples() As Double, ByRef sampleCount As Long)
+    Dim i As Long, v As Double, t As Double
+    sampleCount = 0
+    ReDim samples(1 To 1)
+    For i = 0 To Steps
+        t = -1# + 2# * i / Steps
+        v = Sgn(t) * maximum * t * t
+        If Abs(v) < 0.000000000001 Then v = 0#
+        Call CBS_SweepAdd(samples, sampleCount, v)
+    Next i
+    ' Module22 now supplies signed, asymmetric pre/post release angles.
+    ' Do NOT mirror them: camber destroys the odd-slip symmetry.
+    For i = 2 To UBound(sparsePoints, 1)
+        v = CDbl(sparsePoints(i, 1))
+        If Abs(v) <= maximum Then _
+            Call CBS_SweepAdd(samples, sampleCount, v)
+    Next i
+End Sub
+
+Private Sub CBS_BuildTransitionSweep(ByVal maximum As Double, _
+    ByVal Steps As Long, ByVal sparsePoints As Variant, _
+    ByVal longitudinal As Boolean, ByRef samples() As Double, _
+    ByRef sampleCount As Long)
+    Dim i As Long, v As Double, u As Double, delta As Double
+    Dim prior As Double, following As Double, lastRow As Long
+    Dim signedPosition As Double
+    sampleCount = 0
+    ReDim samples(1 To 1)
+    For i = 0 To Steps
+        signedPosition = -1# + 2# * i / Steps
+        v = Sgn(signedPosition) * maximum * signedPosition * signedPosition
+        If Abs(v) < 0.000000000001 Then v = 0#
+        Call CBS_SweepAdd(samples, sampleCount, v)
+    Next i
+    lastRow = UBound(sparsePoints, 1)
+    For i = 2 To lastRow
+        v = CDbl(sparsePoints(i, 1))
+        If v < 0# Or v > maximum Then GoTo NextEvent
+        ' LonCurvePoints records the two sides of a discontinuity at
+        ' the SAME slip value. Evaluate just outside that exact threshold.
+        If longitudinal And i > 2 And i < lastRow Then
+            If Abs(CDbl(sparsePoints(i - 1, 1)) - v) < 0.000000000001 Or _
+                Abs(CDbl(sparsePoints(i + 1, 1)) - v) < 0.000000000001 Then
+                prior = 0#: following = maximum
+                If i > 3 Then prior = CDbl(sparsePoints(i - 2, 1))
+                If i < lastRow - 1 Then following = CDbl(sparsePoints(i + 2, 1))
+                delta = 0.000000001
+                If v > prior And (v - prior) / 4# < delta Then delta = (v - prior) / 4#
+                If following > v And (following - v) / 4# < delta Then delta = (following - v) / 4#
+                If delta > 0# Then
+                    u = v - delta
+                    If u >= 0# Then
+                        Call CBS_SweepAdd(samples, sampleCount, u)
+                        Call CBS_SweepAdd(samples, sampleCount, -u)
+                    End If
+                    u = v + delta
+                    If u <= maximum Then
+                        Call CBS_SweepAdd(samples, sampleCount, u)
+                        Call CBS_SweepAdd(samples, sampleCount, -u)
+                    End If
+                End If
+            End If
+        End If
+        Call CBS_SweepAdd(samples, sampleCount, v)
+        Call CBS_SweepAdd(samples, sampleCount, -v)
+NextEvent:
+    Next i
+End Sub
+
+' ===========================================================================
+' CombinedBrushForceMap: XY SCATTER GRID FROM THE EXISTING PURE-SLIP MODELS
+'
+' Every pair of columns is one independent XY series:
+'       first column = Fy (kN), second column = Fx (kN).
+'       A:B = pure-slip maximum-grip capacity ellipse (estimated boundary).
+'       Following pairs = fixed slip-angle lines (sweep longitudinal slip).
+'       Final pairs = fixed longitudinal-slip lines (sweep lateral angle).
+'
+' AngleLines and SlipLines are the number of lines ON EACH SIDE of zero:
+'    e.g. 3 -> -3, -2, -1, 0, +1, +2, +3 -> seven curves.
+' By default levels are quadratically spaced. Optional FixedSlipAngles
+' and FixedSlipRatios select exact levels from Excel row/column ranges,
+' overriding AngleLines and SlipLines separately.
+' MapSteps sets the baseline sample density. Extra rows are added at the
+' exact longitudinal and lateral bristle-release points (both signs).
+' All output uses *kN*, not normalized friction coefficients.
+'
+' This chart is a tire-level combined-slip APPROXIMATION from Module22
+' and LonTotalBrakingForce, not a fully coupled bristle release model.
+' No recalibration of the longitudinal or lateral model takes place here.
+' ===========================================================================
+' CombinedBrushForceMap positional argument definitions (UNCHANGED order):
+' 1 Fz, 2 contact patch half-length a
+' 3 MaxLonSlip = maximum absolute longitudinal slip ratio
+' 4 MaxLatDeg = maximum absolute lateral slip angle, degrees
+' 5 LonSlideMu, 6 LatSlideMu, 7 BristleK (BristleStiffnessScale)
+' 8 LonK (LongitudinalCarcassStiffness), 9 LatK (LateralCarcassStiffness)
+' 10 TwistK, 11 BendK, 12 LonStaticMu, 13 LatStaticMu
+' 14 LonMult (LonStaticSlipMultiplier), 15 LatMult (LatStaticSlipMultiplier)
+' 16 BendScale (LatBendComplianceScale), 17 LonBias, 18 LonExp
+' 19 TransK (TranslationStiffness)
+' 20 SAcount (AngleLines), 21 SRcount (SlipLines), 22 Steps (MapSteps)
+' 23 Segments (SegmentCount), 24 Angles (FixedSlipAngles range)
+' 25 Ratios (FixedSlipRatios range)
+' 26 CamberDeg, 27 StiffnessCamber, 28 EffectiveRadius (metres)
+' Camber is applied once in Module22 to each lateral bristle.
+' Zero camber or zero stiffness preserves earlier calculations.
+' The short names keep Excel's Ctrl+A Function Arguments dialog accessible.
+Private Sub CBS_IncludePeakPosition(ByVal points As Variant, ByVal forceColumn As Long, _
+    ByRef maximum As Double, ByVal physicalLimit As Double)
+    Dim i As Long, v As Double, peak As Double, location As Double, candidate As Double
+    For i = 2 To UBound(points, 1)
+        v = Abs(CDbl(points(i, forceColumn)))
+        If v > peak Then peak = v
+    Next i
+    If peak <= 0# Then Exit Sub
+    location = physicalLimit
+    For i = 2 To UBound(points, 1)
+        v = Abs(CDbl(points(i, forceColumn)))
+        If v >= peak * (1# - 0.000000001) Then
+            candidate = Abs(CDbl(points(i, 1)))
+            If candidate < location Then location = candidate
+        End If
+    Next i
+    ' Include a small neighborhood around the peak (discrete release step).
+    If location + 0.00000001 > maximum Then
+        maximum = location + 0.00000001
+        If maximum > physicalLimit Then maximum = physicalLimit
+    End If
+End Sub
+
+Public Function CombinedBrushForceMap( _
+    ByVal Fz As Double, ByVal a As Double, _
+    ByVal MaxLonSlip As Double, ByVal MaxLatDeg As Double, _
+    ByVal LonSlideMu As Double, ByVal LatSlideMu As Double, _
+    ByVal BristleK As Double, ByVal LonK As Double, _
+    ByVal LatK As Double, ByVal TwistK As Double, _
+    ByVal BendK As Double, ByVal LonStaticMu As Double, _
+    ByVal LatStaticMu As Double, ByVal LonMult As Double, _
+    ByVal LatMult As Double, ByVal BendScale As Double, _
+    Optional ByVal LonBias As Double = 0#, Optional ByVal LonExp As Double = 2#, _
+    Optional ByVal TransK As Double = 0#, Optional ByVal SAcount As Long = 3, _
+    Optional ByVal SRcount As Long = 3, Optional ByVal Steps As Long = 80, _
+    Optional ByVal Segments As Long = 8, Optional ByVal Angles As Variant, _
+    Optional ByVal Ratios As Variant, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As Variant
+
+    Dim values() As Variant
+    Dim lonSweepFx() As Double
+    Dim latSweepFy() As Double, latSweepMz() As Double
+    Dim lonSamples() As Double, latSamples() As Double
+    Dim lonPointData As Variant, latPointData As Variant
+    Dim lonNegativeData As Variant, negativeSamples() As Double, negativeCount As Long
+    Dim lonSampleCount As Long, latSampleCount As Long, outputRows As Long
+    Dim fixedSlipFx() As Double, fixedAngleFy() As Double
+    Dim fixedAngleMz() As Double
+    Dim fixedSlip() As Double, fixedAngle() As Double
+    Dim angleCount As Long, ratioCount As Long
+    Dim angleLevels() As Double, ratioLevels() As Double
+    Dim fxCap As Double, fyCap As Double
+    Dim pureFx As Double, pureFy As Double, pureMz As Double
+    Dim fX As Double, fY As Double, Mz As Double
+    Dim utilization As Double, reduction As Double
+    Dim latSlip As Double, lonSlip As Double
+    Dim phi As Double
+    Dim i As Long, j As Long, colNo As Long, nCols As Long
+
+    If Not CBS_Valid(Fz, a, LonSlideMu, LatSlideMu, _
+        BristleK, LonK, LatK, TwistK, BendK, _
+        LonStaticMu, LatStaticMu, BendScale, LonBias, _
+        LonExp, TransK, Segments) Then
+        CombinedBrushForceMap = CVErr(xlErrNum)
+        Exit Function
+    End If
+    If MaxLonSlip <= 0# Or MaxLonSlip > 1# Or _
+        MaxLatDeg <= 0# Or MaxLatDeg > 45# Or _
+        SAcount < 0 Or SAcount > 8 Or _
+        SRcount < 0 Or SRcount > 8 Or _
+        Steps < 16 Or Steps > 200 Then
+        CombinedBrushForceMap = CVErr(xlErrNum)
+        Exit Function
+    End If
+
+    ' Camber requires an explicit effective radius; no guessed default.
+    ' With zero angle/stiffness, old formulas and outputs are unchanged.
+    If Abs(CamberDeg) > 89# Or StiffnessCamber < 0# Then
+        CombinedBrushForceMap = CVErr(xlErrNum)
+        Exit Function
+    End If
+    If CamberDeg <> 0# And StiffnessCamber <> 0# Then
+        If EffectiveRadius <= 0# Then
+            CombinedBrushForceMap = CVErr(xlErrNum)
+            Exit Function
+        End If
+    End If
+
+    ' Explicit line levels may extend beyond the requested sweep maxima.
+    ' Validate against physical limits first, then enlarge the sweeps.
+    ' Never reduce a user-supplied maximum or silently clip a line.
+    If IsMissing(Angles) Then
+        Call CBS_RegularLevels(SAcount, MaxLatDeg, angleLevels, angleCount)
+    Else
+        If Not CBS_ParseLevels(Angles, 45#, angleLevels, angleCount) Then
+            CombinedBrushForceMap = CVErr(xlErrNum)
+            Exit Function
+        End If
+        For i = 1 To angleCount
+            If Abs(angleLevels(i)) > MaxLatDeg Then
+                MaxLatDeg = Abs(angleLevels(i))
+            End If
+        Next i
+    End If
+    If IsMissing(Ratios) Then
+        Call CBS_RegularLevels(SRcount, MaxLonSlip, ratioLevels, ratioCount)
+    Else
+        If Not CBS_ParseLevels(Ratios, 1#, ratioLevels, ratioCount) Then
+            CombinedBrushForceMap = CVErr(xlErrNum)
+            Exit Function
+        End If
+        For i = 1 To ratioCount
+            If Abs(ratioLevels(i)) > MaxLonSlip Then
+                MaxLonSlip = Abs(ratioLevels(i))
+            End If
+        Next i
+    End If
+
+    ' Full pure-slip landmarks, including BOTH bias directions. A shortened
+    ' requested sweep must not omit the peak used to define its envelope.
+    lonPointData = LonCurvePoints(Fz, a, LonSlideMu, BristleK, LonK, _
+        LonBias, LonExp, Segments, LonStaticMu, LonMult, 1#)
+    lonNegativeData = LonCurvePoints(Fz, a, LonSlideMu, BristleK, LonK, _
+        -LonBias, LonExp, Segments, LonStaticMu, LonMult, 1#)
+    latPointData = LatPolyMzTwStaticTransitions(Fz, a, LatSlideMu, _
+        BristleK, LatK, TwistK, BendK, LatStaticMu, LatMult, _
+        BendScale, TransK, 45#, Segments, _
+        CamberDeg, StiffnessCamber, EffectiveRadius)
+    If IsError(lonPointData) Or IsError(lonNegativeData) Or IsError(latPointData) Then
+        CombinedBrushForceMap = CVErr(xlErrNum)
+        Exit Function
+    End If
+    If Not IsArray(lonPointData) Or Not IsArray(lonNegativeData) Or Not IsArray(latPointData) Then
+        CombinedBrushForceMap = CVErr(xlErrNum)
+        Exit Function
+    End If
+    Call CBS_IncludePeakPosition(lonPointData, 6, MaxLonSlip, 1#)
+    Call CBS_IncludePeakPosition(lonNegativeData, 6, MaxLonSlip, 1#)
+    Call CBS_IncludePeakPosition(latPointData, 10, MaxLatDeg, 45#)
+    Call CBS_BuildTransitionSweep(MaxLonSlip, Steps, lonPointData, _
+        True, lonSamples, lonSampleCount)
+    Call CBS_BuildTransitionSweep(MaxLonSlip, Steps, lonNegativeData, _
+        True, negativeSamples, negativeCount)
+    For i = 1 To negativeCount
+        Call CBS_SweepAdd(lonSamples, lonSampleCount, negativeSamples(i))
+    Next i
+    If CamberDeg = 0# Or StiffnessCamber = 0# Then
+        Call CBS_BuildTransitionSweep(MaxLatDeg, Steps, latPointData, _
+            False, latSamples, latSampleCount)
+    Else
+        Call CBS_CamberDirectSweep(MaxLatDeg, Steps, latPointData, _
+            latSamples, latSampleCount)
+    End If
+    Call CBS_SweepAdd(lonSamples, lonSampleCount, 0#)
+    Call CBS_SweepAdd(latSamples, latSampleCount, 0#)
+    ReDim lonSweepFx(1 To lonSampleCount)
+    ReDim latSweepFy(1 To latSampleCount)
+    ReDim latSweepMz(1 To latSampleCount)
+    ' Angle and ratio levels were resolved before generating sweep samples.
+    ReDim fixedSlip(1 To ratioCount)
+    ReDim fixedSlipFx(1 To ratioCount)
+    ReDim fixedAngle(1 To angleCount)
+    ReDim fixedAngleFy(1 To angleCount)
+    ReDim fixedAngleMz(1 To angleCount)
+
+    For i = 1 To lonSampleCount
+        lonSlip = lonSamples(i)
+        If Not CBS_Pure(Fz, a, lonSlip, 0#, LonSlideMu, LatSlideMu, _
+            BristleK, LonK, LatK, TwistK, BendK, _
+            LonStaticMu, LatStaticMu, LonMult, LatMult, _
+            BendScale, LonBias, LonExp, TransK, _
+            pureFx, pureFy, pureMz, Segments, _
+            CamberDeg, StiffnessCamber, EffectiveRadius) Then
+            CombinedBrushForceMap = CVErr(xlErrNum)
+            Exit Function
+        End If
+        lonSweepFx(i) = pureFx
+    Next i
+    For i = 1 To latSampleCount
+        latSlip = latSamples(i)
+        If Not CBS_Pure(Fz, a, 0#, latSlip, LonSlideMu, LatSlideMu, _
+            BristleK, LonK, LatK, TwistK, BendK, _
+            LonStaticMu, LatStaticMu, LonMult, LatMult, _
+            BendScale, LonBias, LonExp, TransK, _
+            pureFx, pureFy, pureMz, Segments, _
+            CamberDeg, StiffnessCamber, EffectiveRadius) Then
+            CombinedBrushForceMap = CVErr(xlErrNum)
+            Exit Function
+        End If
+        latSweepFy(i) = pureFy
+        latSweepMz(i) = pureMz
+    Next i
+
+    ' Envelope and the zero-axis curves must use identical pure-slip values.
+    ' This prevents a missed discontinuity from making the ellipse larger
+    ' than the plotted sweep. No synthetic or forced force endpoints.
+    fxCap = 0#: fyCap = 0#
+    For i = 1 To lonSampleCount
+        If Abs(lonSweepFx(i)) > fxCap Then fxCap = Abs(lonSweepFx(i))
+    Next i
+    For i = 1 To latSampleCount
+        If Abs(latSweepFy(i)) > fyCap Then fyCap = Abs(latSweepFy(i))
+    Next i
+    If fxCap <= 0# Or fyCap <= 0# Then
+        CombinedBrushForceMap = CVErr(xlErrNum)
+        Exit Function
+    End If
+
+    For j = 1 To angleCount
+        latSlip = angleLevels(j)
+        fixedAngle(j) = latSlip
+        If Not CBS_Pure(Fz, a, 0#, latSlip, LonSlideMu, LatSlideMu, _
+            BristleK, LonK, LatK, TwistK, BendK, _
+            LonStaticMu, LatStaticMu, LonMult, LatMult, _
+            BendScale, LonBias, LonExp, TransK, _
+            pureFx, pureFy, pureMz, Segments, _
+            CamberDeg, StiffnessCamber, EffectiveRadius) Then
+            CombinedBrushForceMap = CVErr(xlErrNum)
+            Exit Function
+        End If
+        fixedAngleFy(j) = pureFy
+        fixedAngleMz(j) = pureMz
+    Next j
+
+    For j = 1 To ratioCount
+        lonSlip = ratioLevels(j)
+        fixedSlip(j) = lonSlip
+        If Not CBS_Pure(Fz, a, lonSlip, 0#, LonSlideMu, LatSlideMu, _
+            BristleK, LonK, LatK, TwistK, BendK, _
+            LonStaticMu, LatStaticMu, LonMult, LatMult, _
+            BendScale, LonBias, LonExp, TransK, _
+            pureFx, pureFy, pureMz, Segments, _
+            CamberDeg, StiffnessCamber, EffectiveRadius) Then
+            CombinedBrushForceMap = CVErr(xlErrNum)
+            Exit Function
+        End If
+        fixedSlipFx(j) = pureFx
+    Next j
+
+    nCols = 2 * (1 + angleCount + ratioCount)
+    outputRows = Steps + 1
+    If lonSampleCount > outputRows Then outputRows = lonSampleCount
+    If latSampleCount > outputRows Then outputRows = latSampleCount
+    outputRows = 1 + 4 * ((outputRows + 2) \ 4)
+    ReDim values(1 To outputRows + 1, 1 To nCols)
+    values(1, 1) = "Envelope | Fy (kN)"
+    values(1, 2) = "Envelope | Fx (kN)"
+    For j = 1 To angleCount
+        colNo = 3 + 2 * (j - 1)
+        values(1, colNo) = "SA " & Format$(fixedAngle(j), "0.###") & _
+            " deg | Fy (kN)"
+        values(1, colNo + 1) = "SA " & _
+            Format$(fixedAngle(j), "0.###") & " deg | Fx (kN)"
+    Next j
+    For j = 1 To ratioCount
+        colNo = 3 + 2 * angleCount + 2 * (j - 1)
+        values(1, colNo) = "SR " & Format$(fixedSlip(j), "0.####") & _
+            " | Fy (kN)"
+        values(1, colNo + 1) = "SR " & _
+            Format$(fixedSlip(j), "0.####") & " | Fx (kN)"
+    Next j
+
+    For i = 1 To outputRows
+        ' Closed peak-capacity envelope; independent of sweep row counts.
+        phi = 2# * CBS_PI * (i - 1) / (outputRows - 1)
+        values(i + 1, 1) = (fyCap * Sin(phi)) / 1000#
+        values(i + 1, 2) = (fxCap * Cos(phi)) / 1000#
+
+        ' Constant angle; use the precise longitudinal transition grid.
+        If i <= lonSampleCount Then
+        For j = 1 To angleCount
+            colNo = 3 + 2 * (j - 1)
+            Call CBS_Limit(lonSweepFx(i), fixedAngleFy(j), _
+                fixedAngleMz(j), fxCap, fyCap, fX, fY, Mz, _
+                utilization, reduction)
+            values(i + 1, colNo) = fY / 1000#
+            values(i + 1, colNo + 1) = fX / 1000#
+        Next j
+        Else
+            For j = 1 To angleCount
+                colNo = 3 + 2 * (j - 1)
+                values(i + 1, colNo) = CVErr(xlErrNA)
+                values(i + 1, colNo + 1) = CVErr(xlErrNA)
+            Next j
+        End If
+
+        ' Constant ratio; use the precise lateral transition grid.
+        If i <= latSampleCount Then
+        For j = 1 To ratioCount
+            colNo = 3 + 2 * angleCount + _
+                2 * (j - 1)
+            Call CBS_Limit(fixedSlipFx(j), latSweepFy(i), _
+                latSweepMz(i), fxCap, fyCap, fX, fY, Mz, _
+                utilization, reduction)
+            values(i + 1, colNo) = fY / 1000#
+            values(i + 1, colNo + 1) = fX / 1000#
+        Next j
+        Else
+            For j = 1 To ratioCount
+                colNo = 3 + 2 * angleCount + 2 * (j - 1)
+                values(i + 1, colNo) = CVErr(xlErrNA)
+                values(i + 1, colNo + 1) = CVErr(xlErrNA)
+            Next j
+        End If
+    Next i
+    CombinedBrushForceMap = values
+End Function
+
+ ' ========= CUSTOMIZABLE FORCE-MAP CHART ====================================
+' Run SetupCombinedBrushForceMapStyle ONCE to make editable worksheet settings.
+' All settings remain adjustable on sheet "CombinedBrush_Style". The chart
+' macro reads them every time; RestyleCombinedBrushForceMap applies edits to
+' an existing selected chart (no new data or chart required).
+' The UDF accepts explicit slip levels independently of these chart settings.
+' ===========================================================================
+Private Function CBS_ChartSetting(ByVal key As String, _
+    ByVal fallback As Variant) As Variant
+    Dim ws As Worksheet, matchCell As Range, v As Variant
+    On Error Resume Next
+    Set ws = ThisWorkbook.Worksheets("Chart Rules")
+    On Error GoTo 0
+    If ws Is Nothing Then
+        CBS_ChartSetting = fallback
+        Exit Function
+    End If
+    Set matchCell = ws.Range("AA3:AA41").Find(What:=key, _
+        LookIn:=xlValues, LookAt:=xlWhole, MatchCase:=False, SearchFormat:=False)
+    If matchCell Is Nothing Then
+        CBS_ChartSetting = fallback
+        Exit Function
+    End If
+    v = matchCell.Offset(0, 1).Value2
+    If IsError(v) Or IsEmpty(v) Then
+        CBS_ChartSetting = fallback
+    ElseIf VarType(v) = vbString And Len(Trim$(CStr(v))) = 0 Then
+        CBS_ChartSetting = fallback
+    Else
+        CBS_ChartSetting = v
+    End If
+End Function
+
+Private Function CBS_ChartNumber(ByVal key As String, _
+    ByVal fallback As Double) As Double
+    Dim v As Variant
+    v = CBS_ChartSetting(key, fallback)
+    CBS_ChartNumber = fallback
+    If IsNumeric(v) Then CBS_ChartNumber = CDbl(v)
+End Function
+
+Private Function CBS_ChartBoolean(ByVal key As String, _
+    ByVal fallback As Boolean) As Boolean
+    Dim v As Variant, txt As String
+    v = CBS_ChartSetting(key, fallback)
+    If VarType(v) = vbBoolean Then
+        CBS_ChartBoolean = CBool(v)
+    ElseIf IsNumeric(v) Then
+        CBS_ChartBoolean = (CDbl(v) <> 0#)
+    Else
+        txt = UCase$(Trim$(CStr(v)))
+        CBS_ChartBoolean = (txt = "TRUE" Or txt = "YES" Or txt = "ON")
+    End If
+End Function
+
+Private Function CBS_ColorFromHex(ByVal hexText As String, _
+    ByVal fallback As Long) As Long
+    Dim txt As String, redPart As Long, greenPart As Long, bluePart As Long
+    On Error GoTo InvalidColor
+    txt = Trim$(hexText)
+    If Left$(txt, 1) = "#" Then txt = Mid$(txt, 2)
+    If Len(txt) <> 6 Then GoTo InvalidColor
+    redPart = CLng("&H" & Mid$(txt, 1, 2))
+    greenPart = CLng("&H" & Mid$(txt, 3, 2))
+    bluePart = CLng("&H" & Mid$(txt, 5, 2))
+    CBS_ColorFromHex = RGB(redPart, greenPart, bluePart)
+    Exit Function
+InvalidColor:
+    CBS_ColorFromHex = fallback
+End Function
+
+Private Function CBS_ChartColor(ByVal key As String, _
+    ByVal fallbackHex As String) As Long
+    CBS_ChartColor = CBS_ColorFromHex( _
+        CStr(CBS_ChartSetting(key, fallbackHex)), _
+        CBS_ColorFromHex(fallbackHex, RGB(255, 255, 255)))
+End Function
+
+Private Function CBS_ColorBetween(ByVal lightColor As Long, _
+    ByVal darkColor As Long, ByVal fraction As Double) As Long
+    Dim redPart As Long, greenPart As Long, bluePart As Long
+    If fraction < 0# Then fraction = 0#
+    If fraction > 1# Then fraction = 1#
+    redPart = CLng((lightColor Mod 256) * (1# - fraction) + _
+        (darkColor Mod 256) * fraction)
+    greenPart = CLng(((lightColor \ 256) Mod 256) * (1# - fraction) + _
+        ((darkColor \ 256) Mod 256) * fraction)
+    bluePart = CLng(((lightColor \ 65536) Mod 256) * (1# - fraction) + _
+        ((darkColor \ 65536) Mod 256) * fraction)
+    CBS_ColorBetween = RGB(redPart, greenPart, bluePart)
+End Function
+
+Private Function CBS_ChartSeriesLevel(ByVal seriesName As String) As Double
+    Dim rawLevel As String
+    rawLevel = Trim$(Mid$(seriesName, 4))
+    If Left$(seriesName, 3) = "SA " Then
+        rawLevel = Replace$(rawLevel, " deg", "", 1, -1, vbTextCompare)
+    End If
+    If IsNumeric(rawLevel) Then CBS_ChartSeriesLevel = CDbl(rawLevel)
+End Function
+
+Private Sub CBS_FormatGridLine(ByVal targetLine As Object, _
+    ByVal lineColor As Long, ByVal widthPt As Double, _
+    ByVal opacity As Double, ByVal dashed As Boolean)
+    With targetLine
+        .Visible = msoTrue
+        .ForeColor.RGB = lineColor
+        .weight = widthPt
+        .transparency = opacity
+        If dashed Then
+            .DashStyle = msoLineDash
+        Else
+            .DashStyle = msoLineSolid
+        End If
+    End With
+End Sub
+
+' Build or refresh the same user-editable style from the named settings sheet.
+Private Sub CBS_StyleForceMapChart(ByVal targetChart As Chart)
+    Dim colorBG As Long, colorText As Long, colorGrid As Long
+    Dim colorAxis As Long, colorPlum As Long
+    Dim colorAngleLight As Long, colorAngleDark As Long
+    Dim colorRatioLight As Long, colorRatioDark As Long
+    Dim maxAngle As Double, maxRatio As Double
+    Dim fraction As Double, value As Double
+    Dim oneSeries As Series, nameText As String
+    Dim axisX As Axis, axisY As Axis, axesOne As Axis
+    Dim axisIndex As Long
+    Dim xAuto As Boolean, yAuto As Boolean
+    Dim minorShow As Boolean, majorShow As Boolean
+    Dim titleMargin As Double, spaceRight As Double
+
+    colorBG = CBS_ChartColor("BackgroundColor", "#000000")
+    colorText = CBS_ChartColor("TextColor", "#FFFFFF")
+    colorGrid = CBS_ChartColor("GridColor", "#800000")
+    colorAxis = CBS_ChartColor("AxesColor", "#800000")
+    colorPlum = CBS_ChartColor("EnvelopeColor", "#AC2449")
+    colorAngleLight = CBS_ChartColor("AnglePureColor", "#00FF00")
+    colorAngleDark = CBS_ChartColor("AngleMiddleColor", "#004600")
+    colorRatioLight = CBS_ChartColor("RatioPureColor", "#FFFF00")
+    colorRatioDark = CBS_ChartColor("RatioMiddleColor", "#464600")
+
+    maxAngle = 0#: maxRatio = 0#
+    For Each oneSeries In targetChart.SeriesCollection
+        nameText = CStr(oneSeries.Name)
+        If Left$(nameText, 3) = "SA " Then
+            value = Abs(CBS_ChartSeriesLevel(nameText))
+            If value > maxAngle Then maxAngle = value
+        ElseIf Left$(nameText, 3) = "SR " Then
+            value = Abs(CBS_ChartSeriesLevel(nameText))
+            If value > maxRatio Then maxRatio = value
+        End If
+    Next oneSeries
+
+    With targetChart
+        .ChartType = xlXYScatterLinesNoMarkers
+        .ChartArea.Format.Fill.Solid
+        .ChartArea.Format.Fill.ForeColor.RGB = colorBG
+        .ChartArea.Format.Line.Visible = msoFalse
+        .PlotArea.Format.Fill.Solid
+        .PlotArea.Format.Fill.ForeColor.RGB = colorBG
+        .PlotArea.Format.Line.Visible = msoFalse
+        .HasTitle = True
+        .ChartTitle.Text = CStr(CBS_ChartSetting("ChartTitle", _
+            "Combined-slip force map"))
+        .ChartTitle.Characters.Font.Color = colorText
+        .ChartTitle.Characters.Font.Size = CBS_ChartNumber("TitleFontSizePt", 13#)
+        .HasLegend = CBS_ChartBoolean("LegendVisible", True)
+        If .HasLegend Then
+            Select Case UCase$(CStr(CBS_ChartSetting("LegendPosition", "RIGHT")))
+                Case "BOTTOM": .Legend.Position = xlLegendPositionBottom
+                Case "TOP": .Legend.Position = xlLegendPositionTop
+                Case "LEFT": .Legend.Position = xlLegendPositionLeft
+                Case Else: .Legend.Position = xlLegendPositionRight
+            End Select
+            .Legend.Font.Color = colorText
+            .Legend.Font.Size = CBS_ChartNumber("LegendFontSizePt", 8#)
+        End If
+    End With
+    For Each oneSeries In targetChart.SeriesCollection
+        nameText = CStr(oneSeries.Name)
+        With oneSeries.Format.Line
+            .Visible = msoTrue
+            .DashStyle = msoLineSolid
+            If Left$(nameText, 3) = "SA " Then
+                fraction = 0#
+                If maxAngle > 0# Then fraction = _
+                    Abs(CBS_ChartSeriesLevel(nameText)) / maxAngle
+                .ForeColor.RGB = CBS_ColorBetween(colorAngleLight, _
+                    colorAngleDark, fraction)
+                .weight = CBS_ChartNumber("AngleWidthPt", 1#)
+                .transparency = CBS_ChartNumber("AngleTransparency", 0#)
+            ElseIf Left$(nameText, 3) = "SR " Then
+                fraction = 0#
+                If maxRatio > 0# Then fraction = _
+                    Abs(CBS_ChartSeriesLevel(nameText)) / maxRatio
+                .ForeColor.RGB = CBS_ColorBetween(colorRatioLight, _
+                    colorRatioDark, fraction)
+                .weight = CBS_ChartNumber("RatioWidthPt", 1#)
+                .transparency = CBS_ChartNumber("RatioTransparency", 0#)
+            Else
+                .ForeColor.RGB = colorPlum
+                .weight = CBS_ChartNumber("EnvelopeWidthPt", 6#)
+                .transparency = CBS_ChartNumber("EnvelopeTransparency", 0#)
+            End If
+        End With
+    Next oneSeries
+
+    majorShow = CBS_ChartBoolean("MajorGridVisible", True)
+    minorShow = CBS_ChartBoolean("MinorGridVisible", True)
+    xAuto = CBS_ChartBoolean("AutoXAxis", True)
+    yAuto = CBS_ChartBoolean("AutoYAxis", True)
+    Set axisX = targetChart.Axes(xlCategory)
+    Set axisY = targetChart.Axes(xlValue)
+    With axisX
+        If xAuto Then
+            .MinimumScaleIsAuto = True
+            .MaximumScaleIsAuto = True
+        Else
+            .MinimumScale = CBS_ChartNumber("XAxisMin", -6#)
+            .MaximumScale = CBS_ChartNumber("XAxisMax", 6#)
+        End If
+        .HasTitle = True
+        .AxisTitle.Text = "Lateral force Fy (kN)"
+    End With
+    With axisY
+        If yAuto Then
+            .MinimumScaleIsAuto = True
+            .MaximumScaleIsAuto = True
+        Else
+            .MinimumScale = CBS_ChartNumber("YAxisMin", -6#)
+            .MaximumScale = CBS_ChartNumber("YAxisMax", 6#)
+        End If
+        .HasTitle = True
+        .AxisTitle.Text = "Longitudinal force Fx (kN)"
+    End With
+
+    ' Both numeric axes are drawn at the BOTTOM and LEFT boundaries.
+    ' Tick labels also stay outside the force envelope.
+    With axisX
+        .Crosses = xlAxisCrossesMinimum
+        .TickLabelPosition = xlTickLabelPositionLow
+    End With
+    With axisY
+        .Crosses = xlAxisCrossesMinimum
+        .TickLabelPosition = xlTickLabelPositionLow
+    End With
+
+    For axisIndex = 1 To 2
+        If axisIndex = 1 Then
+            Set axesOne = axisX
+        Else
+            Set axesOne = axisY
+        End If
+        axesOne.TickLabels.Font.Color = colorText
+        axesOne.TickLabels.Font.Size = CBS_ChartNumber("AxisFontSizePt", 10#)
+        axesOne.AxisTitle.Characters.Font.Color = colorText
+        axesOne.AxisTitle.Characters.Font.Size = _
+            CBS_ChartNumber("AxisTitleFontSizePt", 11#)
+        Call CBS_FormatGridLine(axesOne.Format.Line, colorAxis, _
+            CBS_ChartNumber("AxesWidthPt", 1#), _
+            CBS_ChartNumber("AxesTransparency", 0.25), False)
+        axesOne.HasMajorGridlines = majorShow
+        axesOne.HasMinorGridlines = minorShow
+        If majorShow Then
+            Call CBS_FormatGridLine(axesOne.MajorGridlines.Format.Line, _
+                colorGrid, CBS_ChartNumber("MajorGridWidthPt", 1#), _
+                CBS_ChartNumber("MajorGridTransparency", 0.25), False)
+        End If
+        If minorShow Then
+            Call CBS_FormatGridLine(axesOne.MinorGridlines.Format.Line, _
+                colorGrid, CBS_ChartNumber("MinorGridWidthPt", 1#), _
+                CBS_ChartNumber("MinorGridTransparency", 0.5), True)
+        End If
+    Next axisIndex
+
+    ' Reserve extra space below/left for the axis headers.
+    titleMargin = CBS_ChartNumber("AxisTitleMarginPt", 18#)
+    If titleMargin < 0# Then titleMargin = 0#
+    spaceRight = 48#
+    If targetChart.HasLegend Then spaceRight = 180#
+    On Error Resume Next
+    With targetChart.PlotArea
+        .InsideLeft = 84# + titleMargin
+        .InsideTop = 58#
+        .InsideWidth = targetChart.ChartArea.width - _
+            (84# + titleMargin) - spaceRight
+        .InsideHeight = targetChart.ChartArea.Height - _
+            148# - titleMargin
+    End With
+    ' Excel may automatically reposition chart titles after a redraw.
+    axisX.AxisTitle.Top = targetChart.ChartArea.Height - _
+        axisX.AxisTitle.Height - 12#
+    axisY.AxisTitle.Left = 10#
+    On Error GoTo 0
+End Sub
+
+Public Sub ChartCombinedBrushForceMap()
+    On Error GoTo Failed
+    Dim anchor As Range, sp As Range
+    Set anchor = ActiveCell
+    On Error Resume Next
+    Set sp = CallByName(anchor, "SpillParent", VbGet)
+    On Error GoTo Failed
+    If Not sp Is Nothing Then Set anchor = sp
+    If Not WF1UpdateForceMap(anchor, True) Then
+        MsgBox "Select the CombinedBrushForceMap formula cell or one of its spill cells.", vbInformation
+    End If
+    Exit Sub
+Failed:
+    MsgBox "Force map chart: " & Err.Description, vbExclamation
+End Sub
+
+' A UDF cannot modify Excel charts during recalculation. Chart Guard invokes
+' this routine after Excel finishes calculating; references are true ranges.
+Public Sub WF1RefreshForceMaps()
+    Dim ws As Worksheet, hit As Range, firstAddress As String, anchors As Collection, anchor As Range
+    If ThisWorkbook.Worksheets("Tire Setup").Range("K42").Value2 <> 1 Then Exit Sub
+    If Application.CalculationState <> xlDone Then Exit Sub
+    Set anchors = New Collection
+    For Each ws In ThisWorkbook.Worksheets
+        If ws.Name <> "Import Library" And ws.Name <> "Chart Rules" And ws.Name <> "Guide" Then
+            Set hit = Nothing
+            Set hit = ws.UsedRange.Find(What:="CombinedBrushForceMap(", LookIn:=xlFormulas, _
+                LookAt:=xlPart, SearchOrder:=xlByRows, SearchDirection:=xlNext, MatchCase:=False, SearchFormat:=False)
+            If Not hit Is Nothing Then
+                firstAddress = hit.Address
+                Do
+                    If hit.HasFormula Then
+                        If InStr(1, hit.Formula, "CombinedBrushForceMap(", vbTextCompare) > 0 Then anchors.Add hit
+                    End If
+                    Set hit = ws.UsedRange.FindNext(After:=hit)
+                    If hit Is Nothing Then Exit Do
+                Loop While hit.Address <> firstAddress
+            End If
+        End If
+    Next ws
+    For Each anchor In anchors
+        If Not WF1UpdateForceMap(anchor, False) Then
+            If anchor.Parent.Name = "SuperSweep" And anchor.Address = "$A$1" Then
+                Err.Raise vbObjectError + 1701, "WF1RefreshForceMaps", "SuperSweep A1 has no valid force-map spill; check the formula, inputs and spill area."
+            End If
+        End If
+    Next anchor
+End Sub
+
+Private Function WF1MapCanon(ByVal s As String) As String
+    s = Replace(s, "[" & ThisWorkbook.Name & "]", "", , , vbTextCompare)
+    s = Replace(s, "$", "")
+    s = Replace(s, "'", "")
+    WF1MapCanon = UCase$(s)
+End Function
+
+Private Function WF1MapRef(ByVal rng As Range) As String
+    WF1MapRef = "'" & Replace(rng.Parent.Name, "'", "''") & "'!" & rng.Address(True, True, xlA1)
+End Function
+
+Private Function WF1MapStyleKey(ByVal axisOnly As Boolean) As String
+    Dim cell As Range, key As String
+    With ThisWorkbook.Worksheets("Chart Rules")
+        For Each cell In .Range("AA3:AA41")
+            key = CStr(cell.Value2)
+            If Not axisOnly Or key = "AutoXAxis" Or key = "AutoYAxis" Or _
+                key = "XAxisMin" Or key = "XAxisMax" Or key = "YAxisMin" Or key = "YAxisMax" Then
+                WF1MapStyleKey = WF1MapStyleKey & "|" & key & "=" & CStr(cell.Offset(0, 1).Value2)
+            End If
+        Next cell
+    End With
+End Function
+
+Private Function WF1MapLineMismatch(ByVal ch As Chart) As Boolean
+    Dim s As Series, n As String, level As Double, maxA As Double, maxR As Double
+    Dim expected As Long, weight As Double, transparency As Double, fraction As Double
+    For Each s In ch.SeriesCollection
+        n = s.Name: level = Abs(CBS_ChartSeriesLevel(n))
+        If Left$(n, 3) = "SA " And level > maxA Then maxA = level
+        If Left$(n, 3) = "SR " And level > maxR Then maxR = level
+    Next s
+    For Each s In ch.SeriesCollection
+        n = s.Name: level = Abs(CBS_ChartSeriesLevel(n)): fraction = 0#
+        Select Case Left$(n, 3)
+        Case "SA "
+            If maxA > 0# Then fraction = level / maxA
+            expected = CBS_ColorBetween(CBS_ChartColor("AnglePureColor", "#00FF00"), _
+                CBS_ChartColor("AngleMiddleColor", "#004600"), fraction)
+            weight = CBS_ChartNumber("AngleWidthPt", 1#)
+            transparency = CBS_ChartNumber("AngleTransparency", 0#)
+        Case "SR "
+            If maxR > 0# Then fraction = level / maxR
+            expected = CBS_ColorBetween(CBS_ChartColor("RatioPureColor", "#FFFF00"), _
+                CBS_ChartColor("RatioMiddleColor", "#464600"), fraction)
+            weight = CBS_ChartNumber("RatioWidthPt", 1#)
+            transparency = CBS_ChartNumber("RatioTransparency", 0#)
+        Case Else
+            expected = CBS_ChartColor("EnvelopeColor", "#AC2449")
+            weight = CBS_ChartNumber("EnvelopeWidthPt", 6#)
+            transparency = CBS_ChartNumber("EnvelopeTransparency", 0#)
+        End Select
+        With s.Format.Line
+            If .Visible <> msoTrue Or .DashStyle <> msoLineSolid Or .ForeColor.RGB <> expected _
+                Or Abs(.weight - weight) > 0.01 Or Abs(.transparency - transparency) > 0.001 Then
+                WF1MapLineMismatch = True: Exit Function
+            End If
+        End With
+    Next s
+End Function
+
+Private Function WF1UpdateForceMap(ByVal anchor As Range, ByVal force As Boolean) As Boolean
+    Dim ws As Worksheet, sp As Range, plot As ChartObject, ch As Chart, s As Series
+    Dim data As Variant, i As Long, j As Long, count As Long, lastRow As Long
+    Dim chartID As String, title As String, k As String, styleKey As String, axisKey As String
+    Dim x As Range, y As Range, f As String, changed As Boolean, created As Boolean, styleLocked As Boolean
+    Dim oldMinX As Double, oldMaxX As Double, oldMinY As Double, oldMaxY As Double
+    Dim autoMinX As Boolean, autoMaxX As Boolean, autoMinY As Boolean, autoMaxY As Boolean, keepAxes As Boolean
+    Dim mode As String, oldX As String, oldY As String, expectedCount As Long
+    If IsError(anchor.Value2) Then Exit Function
+    If CStr(anchor.Value2) <> "Envelope | Fy (kN)" Then Exit Function
+    Set ws = anchor.Parent
+    On Error Resume Next
+    Set sp = CallByName(anchor, "SpillingToRange", VbGet)
+    If sp Is Nothing Then
+        If anchor.HasArray Then Set sp = anchor.CurrentArray
+    End If
+    On Error GoTo 0
+    If sp Is Nothing Then Exit Function
+    If sp.Rows.count < 2 Or sp.Columns.count < 6 Or sp.Columns.count Mod 2 <> 0 Then Exit Function
+    data = sp.Value2: expectedCount = sp.Columns.count \ 2
+    chartID = "WF1_Map_" & anchor.Address(False, False)
+    On Error Resume Next
+    Set plot = ws.ChartObjects(chartID)
+    On Error GoTo 0
+    If plot Is Nothing Then
+        Set plot = ws.ChartObjects.Add(Left:=sp.Left, Top:=sp.Top + sp.Height + 20, _
+            width:=CBS_ChartNumber("ChartWidthPt", 920#), Height:=CBS_ChartNumber("ChartHeightPt", 680#))
+        plot.Name = chartID: created = True: changed = True
+    End If
+    Set ch = plot.Chart
+    mode = CStr(ThisWorkbook.Worksheets("Chart Rules").Range("B2").Value2)
+    styleLocked = (StrComp(mode, "Edit", vbTextCompare) <> 0)
+    If ch.ChartType <> xlXYScatterLinesNoMarkers Then ch.ChartType = xlXYScatterLinesNoMarkers: changed = True
+    ' Fix the actual number of pairs, with no dependence on a saved 144-row chart range.
+    Do While ch.FullSeriesCollection.count > expectedCount
+        ch.FullSeriesCollection(ch.FullSeriesCollection.count).Delete
+        changed = True
+    Loop
+    Do While ch.FullSeriesCollection.count < expectedCount
+        Set s = ch.SeriesCollection.newSeries: changed = True
+    Loop
+    For j = 1 To expectedCount
+        i = 2 * j - 1
+        title = CStr(data(1, i))
+        If InStr(title, " | ") > 0 Then title = Left$(title, InStr(title, " | ") - 1)
+        ' Trim #N/A padding independently for each X/Y pair; keep all finite rows.
+        lastRow = sp.Rows.count
+        Do While lastRow > 2
+            If Not IsError(data(lastRow, i)) And Not IsError(data(lastRow, i + 1)) Then
+                If IsNumeric(data(lastRow, i)) And IsNumeric(data(lastRow, i + 1)) Then Exit Do
+            End If
+            lastRow = lastRow - 1
+        Loop
+        Set x = sp.Cells(2, i).Resize(lastRow - 1, 1)
+        Set y = sp.Cells(2, i + 1).Resize(lastRow - 1, 1)
+        Set s = ch.FullSeriesCollection(j)
+        If s.IsFiltered Then s.IsFiltered = False: changed = True
+        If s.Name <> title Then s.Name = title: changed = True
+        f = WF1MapCanon(s.Formula)
+        If InStr(1, f, "," & WF1MapCanon(WF1MapRef(x)) & ",", vbBinaryCompare) = 0 Then s.XValues = x: changed = True
+        f = WF1MapCanon(s.Formula)
+        If InStr(1, f, "," & WF1MapCanon(WF1MapRef(y)) & ",", vbBinaryCompare) = 0 Then s.values = y: changed = True
+        If s.ChartType <> xlXYScatterLinesNoMarkers Then s.ChartType = xlXYScatterLinesNoMarkers: changed = True
+    Next j
+    If wfMapStyles Is Nothing Then Set wfMapStyles = CreateObject("Scripting.Dictionary")
+    If wfMapAxes Is Nothing Then Set wfMapAxes = CreateObject("Scripting.Dictionary")
+    k = ws.CodeName & "!" & chartID
+    styleKey = WF1MapStyleKey(False): axisKey = WF1MapStyleKey(True)
+    If wfMapStyles.Exists(k) Then
+        If wfMapStyles(k) <> styleKey Then
+            changed = True
+            If styleLocked Then
+                plot.width = CBS_ChartNumber("ChartWidthPt", 920#)
+                plot.Height = CBS_ChartNumber("ChartHeightPt", 680#)
+            End If
+        End If
+    Else
+        changed = True
+    End If
+    If Not created And Not force Then
+        keepAxes = True
+        If wfMapAxes.Exists(k) Then keepAxes = (wfMapAxes(k) = axisKey)
+    End If
+    If styleLocked And Not changed Then changed = WF1MapLineMismatch(ch)
+    If created Or force Or (styleLocked And changed) Then
+        If keepAxes Then
+            With ch.Axes(xlCategory)
+                autoMinX = .MinimumScaleIsAuto: autoMaxX = .MaximumScaleIsAuto
+                oldMinX = .MinimumScale: oldMaxX = .MaximumScale
+            End With
+            With ch.Axes(xlValue)
+                autoMinY = .MinimumScaleIsAuto: autoMaxY = .MaximumScaleIsAuto
+                oldMinY = .MinimumScale: oldMaxY = .MaximumScale
+            End With
+        End If
+        Call CBS_StyleForceMapChart(ch)
+        If keepAxes Then
+            With ch.Axes(xlCategory)
+                If Not autoMinX Then .MinimumScale = oldMinX
+                If Not autoMaxX Then .MaximumScale = oldMaxX
+                .MinimumScaleIsAuto = autoMinX: .MaximumScaleIsAuto = autoMaxX
+            End With
+            With ch.Axes(xlValue)
+                If Not autoMinY Then .MinimumScale = oldMinY
+                If Not autoMaxY Then .MaximumScale = oldMaxY
+                .MinimumScaleIsAuto = autoMinY: .MaximumScaleIsAuto = autoMaxY
+            End With
+        End If
+        wfMapStyles(k) = styleKey: wfMapAxes(k) = axisKey
+    End If
+    WF1UpdateForceMap = True
+End Function
+
+' Select an existing chart and run this to recolor/reformat it in place.
+Public Sub RestyleCombinedBrushForceMap()
+    If ActiveChart Is Nothing Then
+        MsgBox "Click the existing force-map chart first, then run this macro.", _
+            vbExclamation
+        Exit Sub
+    End If
+    Call CBS_StyleForceMapChart(ActiveChart)
+End Sub
+
+Private Sub CBS_WriteChartSetting(ByVal ws As Worksheet, _
+    ByVal rowId As Long, ByVal settingName As String, _
+    ByVal initialValue As Variant, ByVal meaning As String)
+    ws.Cells(rowId, 1).value = settingName
+    ws.Cells(rowId, 2).value = initialValue
+    ws.Cells(rowId, 3).value = meaning
+End Sub
+
+' Run once. If the sheet already exists, its custom values are left intact.
+Public Sub SetupCombinedBrushForceMapStyle()
+    ThisWorkbook.Worksheets("Chart Rules").Activate
+    ThisWorkbook.Worksheets("Chart Rules").Range("AA1").Select
+End Sub
+
+Private Function CBS_MapHelp() As Variant
+    Dim items() As String, oldHelp As Variant
+    Dim i As Long
+    oldHelp = CBS_Help("Maximum absolute longitudinal slip ratio, 0..1.", _
+        "Maximum absolute slip angle, 0..45 degrees.", "", False)
+    ReDim items(1 To 28)
+    For i = 1 To 19
+        items(i) = oldHelp(i)
+    Next i
+    items(20) = "Fixed slip-angle curves on EACH side of zero (default 3)."
+    items(21) = "Fixed slip-ratio curves on EACH side of zero (default 3)."
+    items(22) = "Intervals per curve (default 80; allowed 16..200)."
+    items(23) = "Optional SegmentCount (2..1000; default 8)."
+    items(24) = "Optional range/array of exact fixed slip angles (degrees)."
+    items(25) = "Optional range/array of exact fixed slip ratios."
+    items(26) = "Signed wheel-local camber angle in degrees (default 0)."
+    items(27) = "Camber stiffness (default 0 = inactive)."
+    items(28) = "Effective rolling radius in metres (required for nonzero camber)."
+    CBS_MapHelp = items
+End Function
+
+Public Sub RegisterCombinedBrushHelp()
+    Application.MacroOptions Macro:="CombinedBrushPoint", _
+        Description:="Pure longitudinal and lateral modules + force-level ellipse limit.", _
+        Category:="Tire Brush Models", _
+        ArgumentDescriptions:=CBS_Help("Actual longitudinal slip ratio (-1 to +1).", _
+        "Lateral slip angle (-45 to +45 degrees).", "", False)
+    Application.MacroOptions Macro:="CombinedBrushElements", _
+        Description:="Independent N-bristle forces times global ellipse reduction.", _
+        Category:="Tire Brush Models", _
+        ArgumentDescriptions:=CBS_Help("Actual longitudinal slip ratio (-1 to +1).", _
+        "Lateral slip angle (-45 to +45 degrees).", "", False)
+    Application.MacroOptions Macro:="CombinedBrushEllipse", _
+        Description:="Capacity ellipse using peaks from existing pure-slip models.", _
+        Category:="Tire Brush Models", _
+        ArgumentDescriptions:=CBS_Help("Maximum longitudinal slip sampled (0..1).", _
+        "Maximum lateral slip angle sampled (0..45 deg).", _
+        "Sample directions 8..720 (default 72).", True)
+    Application.MacroOptions Macro:="CombinedBrushSlidingEllipse", _
+        Description:="Reference sliding ellipse; independent of camber in this model.", _
+        Category:="Tire Brush Models", _
+        ArgumentDescriptions:=CBS_Help("Positive max longitudinal slip (0..1; for compatibility).", _
+        "Positive max lateral angle (0..45; for compatibility).", _
+        "Sample directions 8..720 (default 72).", True)
+    Application.MacroOptions Macro:="CombinedBrushDemandSweep", _
+        Description:="Sweep slip inputs and limit forces within pure peak ellipse.", _
+        Category:="Tire Brush Models", _
+        ArgumentDescriptions:=CBS_Help("Longitudinal slip amplitude (0..1).", _
+        "Lateral angle amplitude (0..45 degrees).", _
+        "Sample directions 8..720 (default 72).", True)
+    Application.MacroOptions Macro:="CombinedBrushRawDemandSweep", _
+        Description:="Unlimited pure-force sum diagnostic, not capacity boundary.", _
+        Category:="Tire Brush Models", _
+        ArgumentDescriptions:=CBS_Help("Longitudinal slip amplitude (0..1).", _
+        "Lateral angle amplitude (0..45 degrees).", _
+        "Sample directions 8..720 (default 72).", True)
+    Application.MacroOptions Macro:="CombinedBrushLongSweep", _
+        Description:="Sweep longitudinal slip at fixed lateral angle, globally limited.", _
+        Category:="Tire Brush Models", _
+        ArgumentDescriptions:=CBS_Help("Max longitudinal slip ratio (0..1).", _
+        "Fixed lateral slip angle (-45..45 degrees).", _
+        "Longitudinal slip step (default 0.0025).", True)
+    Application.MacroOptions Macro:="CombinedBrushAngleSweep", _
+        Description:="Sweep lateral angle at fixed longitudinal slip, globally limited.", _
+        Category:="Tire Brush Models", _
+        ArgumentDescriptions:=CBS_Help("Fixed longitudinal slip ratio (-1..1).", _
+        "Max lateral slip angle (0..45 degrees).", _
+        "Angle step in degrees (default 0.1).", True)
+    Application.MacroOptions Macro:="CombinedBrushForceMap", _
+        Description:="Chart-ready mesh of constant-slip curves from the working pure models.", _
+        Category:="Tire Brush Models", _
+        ArgumentDescriptions:=CBS_MapHelp()
+End Sub
+
+' Backward-compatible text diagnostics.
+
+Public Function CombinedBrushCheck( _
+    ByVal Fz As Double, _
+    ByVal a As Double, _
+    ByVal LongSlip As Double, _
+    ByVal LatAngle As Double, _
+    ByVal LonSlideMu As Double, _
+    ByVal LatSlideMu As Double, _
+    ByVal BristleScale As Double, _
+    ByVal LonCarcassK As Double, _
+    ByVal LatCarcassK As Double, _
+    ByVal TwistK As Double, _
+    ByVal BendK As Double, _
+    ByVal LonStaticMu As Double, _
+    ByVal LatStaticMu As Double, _
+    ByVal LonStaticMult As Double, _
+    ByVal LatStaticMult As Double, _
+    ByVal LatBendScale As Double, _
+    Optional ByVal LonBias As Double = 0#, _
+    Optional ByVal LonExponent As Double = 2#, _
+    Optional ByVal TranslateK As Double = 0#, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As String
+    If Not CBS_Valid(Fz, a, LonSlideMu, LatSlideMu, BristleScale, LonCarcassK, _
+        LatCarcassK, TwistK, BendK, LonStaticMu, LatStaticMu, _
+        LatBendScale, LonBias, LonExponent, TranslateK, SegmentCount) Then
+        CombinedBrushCheck = "Invalid physical parameter (Fz, a, mu, stiffness, or exponent)."
+    ElseIf Abs(CamberDeg) >= 89# Or StiffnessCamber < 0# Or _
+        (CamberDeg <> 0# And StiffnessCamber <> 0# And EffectiveRadius <= 0#) Then
+        CombinedBrushCheck = "Invalid camber input: angle/stiffness/radius."
+    ElseIf Abs(LongSlip) > 1# Or Abs(LatAngle) > 45# Then
+        CombinedBrushCheck = "Input slip or angle outside permitted range."
+    Else
+        CombinedBrushCheck = "Inputs valid. Uses existing pure-slip UDFs and force-level ellipse limiter."
+    End If
+End Function
+
+Public Function CombinedBrushEllipseCheck( _
+    ByVal Fz As Double, _
+    ByVal a As Double, _
+    ByVal LongSlip As Double, _
+    ByVal LatAngle As Double, _
+    ByVal LonSlideMu As Double, _
+    ByVal LatSlideMu As Double, _
+    ByVal BristleScale As Double, _
+    ByVal LonCarcassK As Double, _
+    ByVal LatCarcassK As Double, _
+    ByVal TwistK As Double, _
+    ByVal BendK As Double, _
+    ByVal LonStaticMu As Double, _
+    ByVal LatStaticMu As Double, _
+    ByVal LonStaticMult As Double, _
+    ByVal LatStaticMult As Double, _
+    ByVal LatBendScale As Double, _
+    Optional ByVal LonBias As Double = 0#, _
+    Optional ByVal LonExponent As Double = 2#, _
+    Optional ByVal TranslateK As Double = 0#, _
+    Optional ByVal PointCount As Long = 72, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As String
+    If Not CBS_Valid(Fz, a, LonSlideMu, LatSlideMu, BristleScale, LonCarcassK, _
+        LatCarcassK, TwistK, BendK, LonStaticMu, LatStaticMu, _
+        LatBendScale, LonBias, LonExponent, TranslateK, SegmentCount) Then
+        CombinedBrushEllipseCheck = "Invalid physical parameter (Fz, a, mu, stiffness, or exponent)."
+    ElseIf Abs(CamberDeg) >= 89# Or StiffnessCamber < 0# Or _
+        (CamberDeg <> 0# And StiffnessCamber <> 0# And EffectiveRadius <= 0#) Then
+        CombinedBrushEllipseCheck = "Invalid camber input: angle/stiffness/radius."
+    ElseIf Abs(LongSlip) > 1# Or Abs(LatAngle) > 45# Then
+        CombinedBrushEllipseCheck = "Input slip or angle outside permitted range."
+    Else
+        CombinedBrushEllipseCheck = "Inputs valid. Uses existing pure-slip UDFs and force-level ellipse limiter."
+    End If
+End Function
+
+Public Function CombinedBrushDemandSweepCheck( _
+    ByVal Fz As Double, _
+    ByVal a As Double, _
+    ByVal LongSlip As Double, _
+    ByVal LatAngle As Double, _
+    ByVal LonSlideMu As Double, _
+    ByVal LatSlideMu As Double, _
+    ByVal BristleScale As Double, _
+    ByVal LonCarcassK As Double, _
+    ByVal LatCarcassK As Double, _
+    ByVal TwistK As Double, _
+    ByVal BendK As Double, _
+    ByVal LonStaticMu As Double, _
+    ByVal LatStaticMu As Double, _
+    ByVal LonStaticMult As Double, _
+    ByVal LatStaticMult As Double, _
+    ByVal LatBendScale As Double, _
+    Optional ByVal LonBias As Double = 0#, _
+    Optional ByVal LonExponent As Double = 2#, _
+    Optional ByVal TranslateK As Double = 0#, _
+    Optional ByVal PointCount As Long = 72, _
+    Optional ByVal SegmentCount As Long = 8, _
+    Optional ByVal CamberDeg As Double = 0#, _
+    Optional ByVal StiffnessCamber As Double = 0#, _
+    Optional ByVal EffectiveRadius As Double = 0#) As String
+    If Not CBS_Valid(Fz, a, LonSlideMu, LatSlideMu, BristleScale, LonCarcassK, _
+        LatCarcassK, TwistK, BendK, LonStaticMu, LatStaticMu, _
+        LatBendScale, LonBias, LonExponent, TranslateK, SegmentCount) Then
+        CombinedBrushDemandSweepCheck = "Invalid physical parameter (Fz, a, mu, stiffness, or exponent)."
+    ElseIf Abs(CamberDeg) >= 89# Or StiffnessCamber < 0# Or _
+        (CamberDeg <> 0# And StiffnessCamber <> 0# And EffectiveRadius <= 0#) Then
+        CombinedBrushDemandSweepCheck = "Invalid camber input: angle/stiffness/radius."
+    ElseIf Abs(LongSlip) > 1# Or Abs(LatAngle) > 45# Then
+        CombinedBrushDemandSweepCheck = "Input slip or angle outside permitted range."
+    Else
+        CombinedBrushDemandSweepCheck = "Inputs valid. Uses existing pure-slip UDFs and force-level ellipse limiter."
+    End If
+End Function
+
+' Report peak coverage directly from the currently calculated SuperSweep array.
+' No chart geometry or appearance is used in the diagnostic.
+Public Sub WF1ValidateForceMapAxes()
+    Dim ws As Worksheet, anchor As Range, sp As Range, data As Variant
+    Dim i As Long, j As Long, title As String, lev As String, parts As Variant
+    Dim envelopeX As Double, envelopeY As Double, srX As Double, saY As Double
+    Dim srFound As Boolean, saFound As Boolean, srCross As Double, saCross As Double
+    Dim msg As String
+    On Error GoTo Bad
+    Set ws = ThisWorkbook.Worksheets("SuperSweep")
+    Set anchor = ws.Range("A1")
+    On Error Resume Next
+    Set sp = CallByName(anchor, "SpillingToRange", VbGet)
+    If sp Is Nothing Then
+        If anchor.HasArray Then Set sp = anchor.CurrentArray
+    End If
+    On Error GoTo Bad
+    If sp Is Nothing Then Err.Raise vbObjectError + 748, , "No calculated SuperSweep array."
+    data = sp.Value2
+    For i = 2 To UBound(data, 1)
+        If Not IsError(data(i, 1)) And Not IsError(data(i, 2)) Then
+            If IsNumeric(data(i, 1)) And IsNumeric(data(i, 2)) Then
+                If Abs(CDbl(data(i, 1))) > envelopeX Then envelopeX = Abs(CDbl(data(i, 1)))
+                If Abs(CDbl(data(i, 2))) > envelopeY Then envelopeY = Abs(CDbl(data(i, 2)))
+            End If
+        End If
+    Next i
+    For j = 3 To UBound(data, 2) - 1 Step 2
+        If IsError(data(1, j)) Then GoTo NextSeries
+        title = CStr(data(1, j))
+        If Left$(title, 3) <> "SR " And Left$(title, 3) <> "SA " Then GoTo NextSeries
+        parts = Split(title, " | ")
+        lev = Replace(Trim$(Mid$(CStr(parts(0)), 4)), " deg", "")
+        lev = Replace(lev, ",", ".")
+        If Val(lev) <> 0# Then GoTo NextSeries
+        For i = 2 To UBound(data, 1)
+            If Not IsError(data(i, j)) And Not IsError(data(i, j + 1)) Then
+                If IsNumeric(data(i, j)) And IsNumeric(data(i, j + 1)) Then
+                    If Left$(title, 3) = "SR " Then
+                        srFound = True
+                        If Abs(CDbl(data(i, j))) > srX Then srX = Abs(CDbl(data(i, j)))
+                        If Abs(CDbl(data(i, j + 1))) > srCross Then srCross = Abs(CDbl(data(i, j + 1)))
+                    Else
+                        saFound = True
+                        If Abs(CDbl(data(i, j + 1))) > saY Then saY = Abs(CDbl(data(i, j + 1)))
+                        If Abs(CDbl(data(i, j))) > saCross Then saCross = Abs(CDbl(data(i, j)))
+                    End If
+                End If
+            End If
+        Next i
+NextSeries:
+    Next j
+    msg = "SuperSweep peak coverage (actual array values)" & vbCrLf
+    If envelopeX > 0# And srFound Then
+        msg = msg & "SR=0: " & Format$(srX / envelopeX, "0.000%") & _
+            " of lateral envelope; max |Fx| = " & Format$(srCross, "0.000000") & " kN" & vbCrLf
+    Else
+        msg = msg & "SR=0 series not present or envelope invalid." & vbCrLf
+    End If
+    If envelopeY > 0# And saFound Then
+        msg = msg & "SA=0: " & Format$(saY / envelopeY, "0.000%") & _
+            " of longitudinal envelope; max |Fy| = " & Format$(saCross, "0.000000") & " kN" & vbCrLf
+    Else
+        msg = msg & "SA=0 series not present or envelope invalid." & vbCrLf
+    End If
+    msg = msg & "At zero camber both coverage values should be 100%." & vbCrLf & _
+        "With asymmetry this checks the larger absolute peak, not both signed peaks."
+    MsgBox msg, vbInformation, "WF1 Force Map Validation"
+    Exit Sub
+Bad:
+    MsgBox Err.Description, vbExclamation, "WF1 Force Map Validation"
+End Sub

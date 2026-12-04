@@ -1,0 +1,46 @@
+Attribute VB_Name = "WF1ChartEvents"
+Attribute VB_Base = "0{FCFB3D2A-A0FA-1068-A738-08002B3371B5}"
+Attribute VB_GlobalNameSpace = False
+Attribute VB_Creatable = False
+Attribute VB_PredeclaredId = False
+Attribute VB_Exposed = False
+Attribute VB_TemplateDerived = False
+Attribute VB_Customizable = False
+Option Explicit
+Public WithEvents Host As Application
+Attribute Host.VB_VarHelpID = -1
+Private needsValidation As Boolean
+
+Public Sub ClearPending()
+    needsValidation = False
+End Sub
+
+' A real edit in this workbook is the only automatic calculation trigger.
+' Other workbooks, idle Excel and ordinary recalculation without edits do not
+' cause a chart scan. Controls batches its writes with events disabled and
+' invokes validation explicitly when calculation is complete.
+Private Sub Host_SheetChange(ByVal sh As Object, ByVal Target As Range)
+    On Error GoTo Done
+    If Not sh.Parent Is ThisWorkbook Then Exit Sub
+    needsValidation = True
+    ' Display and style settings can change without causing formula calculation.
+    If sh.Name = "Chart Rules" Then
+        If Host.CalculationState = xlDone Then WF1ValidateCharts
+    ElseIf sh.Name = "Bristle Debug Video" Then
+        If Not Host.Intersect(Target, sh.Range("N3")) Is Nothing Then
+            If Host.CalculationState = xlDone Then WF1ValidateCharts
+        End If
+    End If
+Done:
+End Sub
+Private Sub Host_AfterCalculate()
+    If Not needsValidation Then Exit Sub
+    needsValidation = False
+    WF1ValidateCharts
+End Sub
+Private Sub Host_WorkbookBeforeSave(ByVal Wb As Workbook, ByVal SaveAsUI As Boolean, Cancel As Boolean)
+    If Wb Is ThisWorkbook Then WF1ValidateCharts
+End Sub
+Private Sub Host_WorkbookBeforeClose(ByVal Wb As Workbook, Cancel As Boolean)
+    If Wb Is ThisWorkbook Then WF1StopChartGuard
+End Sub

@@ -1,0 +1,154 @@
+Attribute VB_Name = "Module10"
+Option Explicit
+' LONGITUDINAL sparse chart points for current discrete brush model.
+' Return one row for origin, two per threshold (before/after), and endpoint.
+' Columns: 1 actual slip, 2 total mu, 3 sliding mu, 4 sticking mu,
+' 5 extra static mu, 6 total force N, 7 sliding force N,
+' 8 sticking force N, 9 extra static force N.
+' Excel 365 dynamic array: put formula in ONE cell and let it spill.
+
+Private Sub LonSparseValues(ByVal slip As Double, ByVal afterEvent As Boolean, _
+    ByVal Fz As Double, ByVal a As Double, ByVal mu As Double, _
+    ByVal kt As Double, ByVal n As Long, ByVal bias As Double, _
+    ByVal exponent As Double, ByVal staticFric As Double, _
+    ByVal staticMultiplier As Double, ByRef fslide As Double, _
+    ByRef fstick As Double, ByRef fstatic As Double)
+    Dim i As Long
+    Dim dx As Double, x As Double, cap As Double, elastic As Double
+    Dim threshold As Double, effectiveSlip As Double, m As Double
+    Dim tolerance As Double
+    fslide = 0#: fstick = 0#: fstatic = 0#
+    If Fz <= 0# Or a <= 0# Or mu <= 0# Or kt <= 0# Then Exit Sub
+    m = staticMultiplier
+    If m <= 0# Then m = 1#
+    effectiveSlip = slip / m
+    dx = 2# * a / n
+    For i = 1 To n
+        x = -a + (i - 0.5) * dx
+        cap = mu * LonElementNormalLoad(i, n, Fz, bias, exponent)
+        elastic = effectiveSlip * kt * (a - x) * dx
+
+        ' Compare in actual slip units, including the static multiplier.
+        threshold = cap / (kt * (a - x) * dx) * m
+        tolerance = 0.000000000001 * (1# + Abs(threshold))
+
+        ' On a transition, the sticking force equals the sliding cap.
+        ' Avoid a tiny false jump from floating-point rounding.
+        If Abs(slip - threshold) <= tolerance Then
+            elastic = cap
+        End If
+
+        If slip > threshold + tolerance Then
+            fslide = fslide + cap
+        ElseIf afterEvent And Abs(slip - threshold) <= tolerance Then
+            fslide = fslide + cap
+        Else
+            fstick = fstick + elastic
+        End If
+    Next i
+    'If staticFric > 1# Then fstatic = (staticFric - 1#) * fstick
+    If mu > 0# And staticFric > mu Then _
+        fstatic = (staticFric / mu - 1#) * fstick
+
+End Sub
+
+Private Sub LonWriteSparseRow(ByRef result() As Double, ByVal row As Long, _
+    ByVal slip As Double, ByVal afterEvent As Boolean, _
+    ByVal Fz As Double, ByVal a As Double, ByVal mu As Double, _
+    ByVal kt As Double, ByVal n As Long, ByVal bias As Double, _
+    ByVal exponent As Double, ByVal staticFric As Double, _
+    ByVal staticMultiplier As Double)
+    Dim fs As Double, ft As Double, fextra As Double, total As Double
+    Call LonSparseValues(slip, afterEvent, Fz, a, mu, kt, n, _
+        bias, exponent, staticFric, staticMultiplier, fs, ft, fextra)
+    total = fs + ft + fextra
+    result(row, 1) = slip
+    result(row, 6) = total
+    result(row, 7) = fs
+    result(row, 8) = ft
+    result(row, 9) = fextra
+    If Fz > 0# Then
+        result(row, 2) = total / Fz
+        result(row, 3) = fs / Fz
+        result(row, 4) = ft / Fz
+        result(row, 5) = fextra / Fz
+    End If
+End Sub
+
+Public Function LonCurvePoints(ByVal Fz As Double, ByVal a As Double, _
+    ByVal LonSlidingFriction As Double, ByVal BristleStiffnessScale As Double, _
+    ByVal LongitudinalCarcassStiffness As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal SegmentCount As Long, ByVal LonStaticFriction As Double, _
+    ByVal LonStaticSlipMultiplier As Double, _
+    Optional ByVal MaxSlip As Double = 1#) As Variant
+
+    Dim n As Long, i As Long, j As Long, active As Long, r As Long
+    Dim thresholds() As Double, sw As Double, result() As Double
+    Dim kt As Double, bias As Double, exponent As Double, mult As Double
+    Dim value As Double
+    Dim output() As Variant, rr As Long, cc As Long
+    n = ElementCount(SegmentCount)
+    If MaxSlip < 0# Then MaxSlip = 0#
+    bias = limit(LonPressureDistributionBias, -1#, 1#)
+    exponent = limit(LonPressureDistributionExponent, 1#, 5#)
+    kt = BristleStiffnessScale * LongitudinalCarcassStiffness
+    mult = LonStaticSlipMultiplier
+    If mult <= 0# Then mult = 1#
+    ReDim thresholds(1 To n)
+    If Fz > 0# And a > 0# And LonSlidingFriction > 0# And kt > 0# Then
+        For i = 1 To n
+            value = LonElementSlidingSlip(i, Fz, a, LonSlidingFriction, _
+                BristleStiffnessScale, LongitudinalCarcassStiffness, _
+                bias, exponent, n) * mult
+            thresholds(i) = value
+        Next i
+        ' Insertion sort, so every threshold is in ascending slip order.
+        For i = 2 To n
+            sw = thresholds(i)
+            j = i - 1
+            Do While j >= 1
+                If thresholds(j) <= sw Then Exit Do
+                thresholds(j + 1) = thresholds(j)
+                j = j - 1
+            Loop
+            thresholds(j + 1) = sw
+        Next i
+        For i = 1 To n
+            If thresholds(i) > 0# And thresholds(i) < MaxSlip Then active = active + 1
+        Next i
+    End If
+    ReDim result(1 To 2 * active + 2, 1 To 9)
+    r = 1
+    Call LonWriteSparseRow(result, r, 0#, False, Fz, a, _
+        LonSlidingFriction, kt, n, bias, exponent, LonStaticFriction, mult)
+    For i = 1 To active
+        r = r + 1
+        Call LonWriteSparseRow(result, r, thresholds(i), False, Fz, a, _
+            LonSlidingFriction, kt, n, bias, exponent, LonStaticFriction, mult)
+        r = r + 1
+        Call LonWriteSparseRow(result, r, thresholds(i), True, Fz, a, _
+            LonSlidingFriction, kt, n, bias, exponent, LonStaticFriction, mult)
+    Next i
+    r = r + 1
+    Call LonWriteSparseRow(result, r, MaxSlip, True, Fz, a, _
+        LonSlidingFriction, kt, n, bias, exponent, LonStaticFriction, mult)
+    ' Add readable column headers without changing calculated curve points.
+    ReDim output(1 To UBound(result, 1) + 1, 1 To 9)
+    output(1, 1) = "Actual slip ratio"
+    output(1, 2) = "Total braking friction coefficient"
+    output(1, 3) = "Sliding friction coefficient"
+    output(1, 4) = "Sticking friction coefficient"
+    output(1, 5) = "Additional static friction coefficient"
+    output(1, 6) = "Total braking force (N)"
+    output(1, 7) = "Sliding force (N)"
+    output(1, 8) = "Sticking force (N)"
+    output(1, 9) = "Additional static force (N)"
+    For rr = 1 To UBound(result, 1)
+        For cc = 1 To 9
+            output(rr + 1, cc) = result(rr, cc)
+        Next cc
+    Next rr
+    LonCurvePoints = output
+End Function

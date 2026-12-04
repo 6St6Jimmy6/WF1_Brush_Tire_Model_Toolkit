@@ -1,0 +1,52 @@
+Attribute VB_Name = "BrushForces"
+Option Explicit
+' Lon prefix applied to original user-uploaded model. Split from user-uploaded LonFrictionBrushModel(1).bas.
+' Worksheet functions: sliding, sticking, and combined sliding force.
+
+Public Function LonSlidingBrakingForce(ByVal Fz As Double, ByVal a As Double, _
+    ByVal LonSlidingFriction As Double, ByVal cpx As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LongitudinalCarcassStiffness As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal slipScale As Double, ByVal SegmentCount As Long) As Double
+    Dim fs As Double, ft As Double, xp As Double
+    Call LonSumForces(Fz, a, LonSlidingFriction, LonActualSlipRatio(cpx, slipScale), _
+        BristleStiffnessScale, LongitudinalCarcassStiffness, _
+        LonPressureDistributionBias, LonPressureDistributionExponent, _
+        SegmentCount, fs, ft, xp)
+    LonSlidingBrakingForce = fs
+End Function
+
+
+Public Function LonStickingBrakingForce(ByVal Fz As Double, ByVal a As Double, _
+    ByVal LonSlidingFriction As Double, ByVal cpx As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LongitudinalCarcassStiffness As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal slipScale As Double, ByVal SegmentCount As Long) As Double
+    Dim fs As Double, ft As Double, xp As Double
+    Call LonSumForces(Fz, a, LonSlidingFriction, LonActualSlipRatio(cpx, slipScale), _
+        BristleStiffnessScale, LongitudinalCarcassStiffness, _
+        LonPressureDistributionBias, LonPressureDistributionExponent, _
+        SegmentCount, fs, ft, xp)
+    LonStickingBrakingForce = ft
+End Function
+
+
+Public Function LonTotalSlidingBrakingForce(ByVal Fz As Double, ByVal a As Double, _
+    ByVal LonSlidingFriction As Double, ByVal cpx As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LongitudinalCarcassStiffness As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal slipScale As Double, ByVal SegmentCount As Long) As Double
+    Dim fs As Double, ft As Double, xp As Double
+    Call LonSumForces(Fz, a, LonSlidingFriction, LonActualSlipRatio(cpx, slipScale), _
+        BristleStiffnessScale, LongitudinalCarcassStiffness, _
+        LonPressureDistributionBias, LonPressureDistributionExponent, _
+        SegmentCount, fs, ft, xp)
+    LonTotalSlidingBrakingForce = fs + ft
+End Function
+

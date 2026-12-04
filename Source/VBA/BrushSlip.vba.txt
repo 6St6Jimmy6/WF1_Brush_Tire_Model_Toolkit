@@ -1,0 +1,92 @@
+Attribute VB_Name = "BrushSlip"
+Option Explicit
+' Lon prefix applied to original user-uploaded model. Split from user-uploaded LonFrictionBrushModel(1).bas.
+' Worksheet functions: actual slip, element thresholds, first sticking element, full-slide thresholds.
+
+Public Function LonActualSlipRatio(ByVal cpx As Double, ByVal slipScale As Double) As Double
+    LonActualSlipRatio = limit(cpx, 0#, 1#) * limit(slipScale, 0#, 1E+100)
+End Function
+
+
+Public Function LonElementSlidingSlip(ByVal elementIndex As Long, _
+    ByVal Fz As Double, ByVal a As Double, ByVal LonSlidingFriction As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LongitudinalCarcassStiffness As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal SegmentCount As Long) As Double
+    Dim n As Long, dx As Double, x As Double, kt As Double, cap As Double
+    n = ElementCount(SegmentCount)
+    If elementIndex < 1 Or elementIndex > n Or a <= 0# Or Fz <= 0# _
+        Or LonSlidingFriction <= 0# Or BristleStiffnessScale <= 0# _
+        Or LongitudinalCarcassStiffness <= 0# Then Exit Function
+    dx = 2# * a / n
+    x = -a + (elementIndex - 0.5) * dx
+    kt = BristleStiffnessScale * LongitudinalCarcassStiffness
+    cap = LonSlidingFriction * LonElementNormalLoad(elementIndex, n, Fz, _
+        LonPressureDistributionBias, LonPressureDistributionExponent)
+    LonElementSlidingSlip = cap / (kt * (a - x) * dx)
+End Function
+
+
+Public Function LonSlidingStartPosition(ByVal Fz As Double, ByVal a As Double, _
+    ByVal LonSlidingFriction As Double, ByVal cpx As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LongitudinalCarcassStiffness As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal slipScale As Double, ByVal SegmentCount As Long) As Double
+    Dim fs As Double, ft As Double, xp As Double
+    Call LonSumForces(Fz, a, LonSlidingFriction, LonActualSlipRatio(cpx, slipScale), _
+        BristleStiffnessScale, LongitudinalCarcassStiffness, _
+        LonPressureDistributionBias, LonPressureDistributionExponent, _
+        SegmentCount, fs, ft, xp)
+    LonSlidingStartPosition = xp
+End Function
+
+
+Public Function LonFullSlidingSlipRatio(ByVal Fz As Double, ByVal a As Double, _
+    ByVal LonSlidingFriction As Double, ByVal BristleStiffnessScale As Double, _
+    ByVal LongitudinalCarcassStiffness As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal SegmentCount As Long) As Double
+    Dim n As Long, i As Long, threshold As Double
+    n = ElementCount(SegmentCount)
+    For i = 1 To n
+        threshold = LonElementSlidingSlip(i, Fz, a, LonSlidingFriction, _
+            BristleStiffnessScale, LongitudinalCarcassStiffness, _
+            LonPressureDistributionBias, LonPressureDistributionExponent, n)
+        If threshold > LonFullSlidingSlipRatio Then LonFullSlidingSlipRatio = threshold
+    Next i
+End Function
+
+
+Public Function LonStaticFullSlidingSlipRatio(ByVal Fz As Double, ByVal a As Double, _
+    ByVal LonSlidingFriction As Double, ByVal BristleStiffnessScale As Double, _
+    ByVal LongitudinalCarcassStiffness As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal SegmentCount As Long, ByVal LonStaticSlipMultiplier As Double) As Double
+    If LonStaticSlipMultiplier <= 0# Then Exit Function
+    LonStaticFullSlidingSlipRatio = LonFullSlidingSlipRatio(Fz, a, LonSlidingFriction, _
+        BristleStiffnessScale, LongitudinalCarcassStiffness, _
+        LonPressureDistributionBias, LonPressureDistributionExponent, _
+        SegmentCount) * LonStaticSlipMultiplier
+End Function
+
+
+' Last static transition of LonTotalBrakingForce.
+Public Function LonTotalBrakingFullSlidingSlipRatio(ByVal Fz As Double, _
+    ByVal a As Double, ByVal LonSlidingFriction As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LongitudinalCarcassStiffness As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal SegmentCount As Long, _
+    ByVal LonStaticSlipMultiplier As Double) As Double
+    LonTotalBrakingFullSlidingSlipRatio = LonStaticFullSlidingSlipRatio( _
+        Fz, a, LonSlidingFriction, BristleStiffnessScale, _
+        LongitudinalCarcassStiffness, LonPressureDistributionBias, _
+        LonPressureDistributionExponent, SegmentCount, LonStaticSlipMultiplier)
+End Function

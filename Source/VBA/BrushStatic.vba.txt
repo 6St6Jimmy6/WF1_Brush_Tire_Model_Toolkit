@@ -1,0 +1,59 @@
+Attribute VB_Name = "BrushStatic"
+Option Explicit
+' Lon prefix applied to original user-uploaded model. Split from user-uploaded LonFrictionBrushModel(1).bas.
+' Worksheet functions: additional static force and total braking force.
+
+Public Function LonStaticBrakingForce(ByVal Fz As Double, ByVal a As Double, _
+    ByVal mu As Double, ByVal cpx As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LongitudinalCarcassStiffness As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal slipScale As Double, ByVal SegmentCount As Long, _
+    ByVal LonStaticFriction As Double, _
+    ByVal LonStaticSlipMultiplier As Double) As Double
+    Dim fs As Double, ft As Double, xp As Double, s As Double
+'    If LonStaticFriction <= 1# Then Exit Function
+'    s = LonMappedStaticSlip(LonActualSlipRatio(cpx, SlipScale), Fz, a, LonSlidingFriction, _
+'        BristleStiffnessScale, LongitudinalCarcassStiffness, _
+'        LonPressureDistributionBias, LonPressureDistributionExponent, _
+        SegmentCount, LonStaticSlipMultiplier)
+    If mu <= 0# Or LonStaticFriction <= mu Then Exit Function
+     s = LonMappedStaticSlip(LonActualSlipRatio(cpx, slipScale), Fz, a, mu, _
+         BristleStiffnessScale, LongitudinalCarcassStiffness, _
+         LonPressureDistributionBias, LonPressureDistributionExponent, _
+         SegmentCount, LonStaticSlipMultiplier)
+         
+    Call LonSumForces(Fz, a, mu, s, BristleStiffnessScale, _
+        LongitudinalCarcassStiffness, LonPressureDistributionBias, _
+        LonPressureDistributionExponent, SegmentCount, fs, ft, xp)
+    LonStaticBrakingForce = (LonStaticFriction / mu - 1#) * ft
+End Function
+
+
+Public Function LonTotalBrakingForce(ByVal Fz As Double, ByVal a As Double, _
+    ByVal LonSlidingFriction As Double, ByVal cpx As Double, _
+    ByVal BristleStiffnessScale As Double, _
+    ByVal LongitudinalCarcassStiffness As Double, _
+    ByVal LonPressureDistributionBias As Double, _
+    ByVal LonPressureDistributionExponent As Double, _
+    ByVal slipScale As Double, ByVal SegmentCount As Long, _
+    ByVal LonStaticFriction As Double, _
+    ByVal LonStaticSlipMultiplier As Double) As Double
+    Dim fs As Double, ft As Double, xp As Double, s As Double
+    s = LonMappedStaticSlip(LonActualSlipRatio(cpx, slipScale), Fz, a, LonSlidingFriction, _
+        BristleStiffnessScale, LongitudinalCarcassStiffness, _
+        LonPressureDistributionBias, LonPressureDistributionExponent, _
+        SegmentCount, LonStaticSlipMultiplier)
+        
+    Call LonSumForces(Fz, a, LonSlidingFriction, s, BristleStiffnessScale, _
+        LongitudinalCarcassStiffness, LonPressureDistributionBias, _
+        LonPressureDistributionExponent, SegmentCount, fs, ft, xp)
+    'LonTotalBrakingForce = fs + ft * IIf(LonStaticFriction > 1#, LonStaticFriction, 1#)
+    If LonSlidingFriction > 0# And LonStaticFriction > LonSlidingFriction Then
+        LonTotalBrakingForce = fs + ft * (LonStaticFriction / LonSlidingFriction)
+    Else
+        LonTotalBrakingForce = fs + ft
+    End If
+End Function
+

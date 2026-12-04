@@ -1,0 +1,73 @@
+Attribute VB_Name = "BrushHelpers"
+Option Explicit
+Option Private Module
+' Lon prefix applied to original user-uploaded model. Split from user-uploaded LonFrictionBrushModel(1).bas.
+' Internal shared helpers: clamping, element counts, pressure weights.
+' Original pressure shape preserved; raw bias converted to normalized centre factor.
+' Option Private Module hides helpers from external callers.
+
+Public Function limit(ByVal v As Double, ByVal lo As Double, ByVal hi As Double) As Double
+    If v < lo Then v = lo
+    If v > hi Then v = hi
+    limit = v
+End Function
+
+
+Public Function ElementCount(ByVal SegmentCount As Long) As Long
+    ElementCount = SegmentCount
+    If ElementCount < 2 Then ElementCount = 2
+    If ElementCount > 1000 Then ElementCount = 1000
+End Function
+
+
+Private Function LonCenterFactor(ByVal n As Long, _
+    ByVal exponent As Double) As Double
+
+    ' Exact discrete centre-of-pressure factor of the ORIGINAL
+    ' symmetric pressure shape (midpoint sampled N-element model).
+    ' Independent of contact patch length and vertical load.
+    Dim i As Long
+    Dim t As Double
+    Dim w As Double
+    Dim sumWeights As Double
+    Dim sumWeightedT2 As Double
+
+    If n < 1 Then Exit Function
+    For i = 1 To n
+        t = -1# + 2# * (i - 0.5) / n
+        w = 1# - Abs(t) ^ exponent
+        sumWeights = sumWeights + w
+        sumWeightedT2 = sumWeightedT2 + t * t * w
+    Next i
+    If sumWeights > 0# Then
+        LonCenterFactor = sumWeightedT2 / sumWeights
+    End If
+End Function
+
+Public Function WeightAt(ByVal i As Long, ByVal n As Long, _
+    ByVal bias As Double, ByVal exponent As Double) As Double
+
+    Dim t As Double
+    Dim effectiveBias As Double
+
+    t = -1# + 2# * (i - 0.5) / n
+
+    ' B7 contains the raw input bias (-1..+1).
+    ' Convert it internally to the normalized centre-of-pressure
+    ' shift that the ORIGINAL profile would have produced.
+    effectiveBias = limit(bias, -1#, 1#) * LonCenterFactor(n, exponent)
+
+    ' Preserve the original pressure shape and force normalization,
+    ' changing only the bias coefficient used in the weights.
+    WeightAt = (1# - Abs(t) ^ exponent) * (1# + effectiveBias * t)
+End Function
+
+
+Public Function weightSum(ByVal n As Long, ByVal bias As Double, _
+    ByVal exponent As Double) As Double
+    Dim i As Long
+    For i = 1 To n
+        weightSum = weightSum + WeightAt(i, n, bias, exponent)
+    Next i
+End Function
+
