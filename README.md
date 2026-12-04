@@ -92,13 +92,13 @@ Many relationships are supported by controlled game telemetry, but this is a rec
 
 ## Contributing and reporting issues
 
-Bug reports, telemetry measurements, parameter documentation and mathematical corrections are welcome. Include the spreadsheet application and its version, the relevant worksheet or control, input parameters, expected and actual output, and a minimal reproduction if possible. Avoid uploading copyrighted game files or private telemetry unless you have permission to share them.
+Bug reports, telemetry measurements, parameter documentation and mathematical corrections are welcome. Include the spreadsheet application and its version, the relevant worksheet or control, input parameters, expected and actual output, and a minimal reproduction if possible.
 
 Readable VBA source from the Excel workbook is available in [Source/VBA](Source/VBA/). Native Basic source and JavaScript/PowerShell files are provided alongside the respective workbooks. Use the embedded macros for normal operation. See [Source/README.md](Source/README.md) for source organization.
 
 ## Credits and license
 
-Thanks to the Wreckfest modding community for its file-format and physics research, especially [bag-decompress](https://github.com/gmazy/bag-decompress) (CC0 1.0), Cartoons and St. Jimmy. [Breckfest](https://github.com/MaxxWyndham/Breckfest) by MaxxWyndham is credited as upstream inspiration, and [LZ4](https://github.com/lz4/lz4) by Yann Collet provides the compression format reference.
+Thanks to the Wreckfest modding community for its file-format and physics research, especially [bag-decompress](https://github.com/gmazy/bag-decompress) (CC0 1.0), Cartoons and Gmazy (Mazay). [Breckfest](https://github.com/MaxxWyndham/Breckfest) by MaxxWyndham is credited as upstream inspiration, and [LZ4](https://github.com/lz4/lz4) by Yann Collet provides the compression format reference.
 
 Original toolkit code and original documentation are released under the [MIT License](LICENSE), subject to the applicable rights and third-party terms described in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
