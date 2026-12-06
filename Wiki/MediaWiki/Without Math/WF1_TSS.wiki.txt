@@ -1,0 +1,28 @@
+'''Target Slip Stiffness (TSS)'''
+
+Companion articles: [[WF1 Brush Tire Model]] · [[Vehicle Physics Tire Dynamics Profiles (.vpdp)]] · [[WF1 Parameter Activation Matrix]] · [[Temperature Shifter Friction (TSF)]] · [[Direct Slip Speed Friction (DSSF)]] · [[Load Dependent Stiffness Curves (LDS)]] · [[Target Slip Stiffness (TSS)]] · [[Model A]] · [[Model B]] · [[Model C]] · [[Model D]]
+
+__TOC__
+
+== Activation ==
+
+Positive Optimal Slipangle selects TSS (Models B and D). Both tread stiffness curves are replaced; Twist and Bend are not switched off. Load Gain K participates only when the target branch is active.
+
+== Target and derived stiffness ==
+
+The target is a load-adjusted angle, not a direct clamp on the peak friction angle. The 1.5 numerator follows the tested longitudinal stiffness variations; the local rigid-carcass candidate uses equal derived stiffness in both directions.
+
+<pre>αtarget = α0 + Kload × Fz / 1000
+Kx = 1.5 / tan(αtarget × π/180)
+kx = 2 × Fz × Kx / L²
+ky = kx (local rigid-carcass candidate)</pre>
+
+== Parameters ==
+
+Optimal Slipangle 0–30°; Load Gain K −10 to +10. Reject a nonpositive adjusted target. Signed negative gain follows the candidate algebraic law; not every extreme combination has been tested. Carcass compliance may reduce lateral slope.
+
+[[File:WF1_Friction_Stiffness_Load_Speed.png|thumb|center|900px|Same pure longitudinal baseline as the base-parameter plot. LDS uses the explicit local stiffness; TSS uses kx = 2Fz[1.5/tan(αtarget)]/L², with Load Gain K = 0. Load sensitivity Offset = 4000 N; Speed Sensitivity uses vₛ = 20|κ| m/s as an explicit illustration, not a measured travel-speed mapping.]]
+
+== Scope and limitations ==
+
+All curves and equations describe the reconstructed local brush solver. Telemetry was recorded by an independent program that reads game memory; it is not a built-in telemetry feed. Flexible carcass, camber coupling, relaxation and some thermal interactions remain separate research topics.

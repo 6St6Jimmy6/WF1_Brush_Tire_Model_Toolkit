@@ -1,0 +1,27 @@
+'''Load Dependent Stiffness Curves (LDS)'''
+
+Companion articles: [[WF1 Brush Tire Model]] · [[Vehicle Physics Tire Dynamics Profiles (.vpdp)]] · [[WF1 Parameter Activation Matrix]] · [[Temperature Shifter Friction (TSF)]] · [[Direct Slip Speed Friction (DSSF)]] · [[Load Dependent Stiffness Curves (LDS)]] · [[Target Slip Stiffness (TSS)]] · [[Model A]] · [[Model B]] · [[Model C]] · [[Model D]]
+
+__TOC__
+
+== Activation ==
+
+<code>Optimal Slipangle = 0</code> selects LDS, independently of TSF or DSSF. Load Gain K is bypassed. Models A and C use LDS.
+
+== Load-dependent inputs ==
+
+Read the actual Stiffness Lon and Lat curves from the active profile and evaluate them at the current load; scalar fallback behavior is not established for all file revisions. Twist and Bend remain available for carcass compliance.
+
+<pre>kx = 1000 × C_lon(Fz)
+ky = 1000 × C_lat(Fz)
+Initial pure-longitudinal normalized slope = kx × L²/(2 × Fz)</pre>
+
+== Interpretation ==
+
+Higher local stiffness increases initial force slope and usually moves local release toward lower slip. It does not directly set the fully sliding coefficient. The supplied active solver is the near-rigid local reconstruction; legacy Excel comparisons include flexible-carcass terms.
+
+[[File:WF1_Friction_Stiffness_Load_Speed.png|thumb|center|900px|Same pure longitudinal baseline as the base-parameter plot. LDS uses the explicit local stiffness; TSS uses kx = 2Fz[1.5/tan(αtarget)]/L², with Load Gain K = 0. Load sensitivity Offset = 4000 N; Speed Sensitivity uses vₛ = 20|κ| m/s as an explicit illustration, not a measured travel-speed mapping.]]
+
+== Scope and limitations ==
+
+All curves and equations describe the reconstructed local brush solver. Telemetry was recorded by an independent program that reads game memory; it is not a built-in telemetry feed. Flexible carcass, camber coupling, relaxation and some thermal interactions remain separate research topics.

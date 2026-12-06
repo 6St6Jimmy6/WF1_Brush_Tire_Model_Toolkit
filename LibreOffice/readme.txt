@@ -1,5 +1,5 @@
 WF1 BRUSH TIRE MODEL — LIBREOFFICE CALC
-Public release v1.0
+Public release v1.1
 =====================================
 
 GET STARTED
@@ -23,7 +23,7 @@ GET STARTED
 
 MODEL AND COMPATIBILITY
 Uses OpenDocument 1.2, native Basic/UNO and formula-driven charts. The
-local solver supports TSF/DSF and LDS/TSS. Parameter Matrix describes
+local solver supports TSF/DSSF and LDS/TSS. Parameter Matrix describes
 which parameters activate or bypass each branch. Friction, Combined
 Sweep and Bristle Debug use the local rigid-brush model; Excel-specific
 legacy flexible-carcass and camber comparison functions are not included.
@@ -42,3 +42,43 @@ legacy VBA comparisons.
 
 LICENSE
 See ../LICENSE and ../THIRD_PARTY_NOTICES.md.
+
+BRISTLE DIAGNOSTICS
+Bristle Views shows the active local combined solver. Each element checks
+its combined demand against its own release threshold before integration.
+Global Bristle Views independently calculates pure-axis forces and applies
+one whole-tire friction ellipse after summing. It is a rigid-brush
+comparison, not a confirmed alternative engine model or a full flexible-
+carcass/camber solver. In these two views blue = sticking, orange = sliding,
+gray = reference. Deflection scale B3 changes the illustration only.
+
+Bristle Debug is the common active-local dashboard. N4 selects Stepped
+(default) or Interpolated. Green = sticking; red = sliding; gray = unused
+reference. It shows longitudinal/lateral components, combined force,
+utilization, pressure, signed forces and elastic demand with directional
+release limits. The dashed limits are signed projections of the combined
+release threshold, not independent pure-slip limits. The shared source
+starts at row 520. Use Apply Bristles / Refresh or Validate charts as
+appropriate for your edition. The final three support sheets are Model Math,
+Import Library and Chart Rules (Excel) / Chart Labels (Calc).
+
+LibreOffice is maintained independently of OpenOffice and retains full-resolution
+comparison formulas. Do not substitute the reduced OpenOffice workbook.
+
+PARAMETER COMPARISON SHEETS
+Six worksheets contain 24 editable calculated comparisons: Compare Base,
+Compare Stiffness, Compare DSSF Slide, Compare DSSF Static, Compare DSSF
+Force and Compare TSF. Edit the three colored values above each chart.
+Legends display the parameter name and current value in your locale.
+The fixed reference settings are stated on each sheet. Changing these
+values does not modify Tire Setup or imported profiles.
+
+Each comparison curve contains 351 sample points. Whole-tire comparisons use the same eight midpoint-element
+rigid-brush illustration as the wiki. Coefficient speed plots use
+log10(v / m/s); source data begin at row 60. Invalid scenarios are omitted.
+Static Friction Curve Peak Grip = 0 selects TSF, not DSSF. Slide Peak Grip
+= 0 is valid with positive Static Peak Grip. The DSSF examples require
+positive At Vel, H and N; zero-value behavior is not established.
+Optimal Slipangle = 0 selects LDS, not TSS. These are calculated
+illustrations, not new telemetry measurements. No additional macros
+are required for the comparison sheets.

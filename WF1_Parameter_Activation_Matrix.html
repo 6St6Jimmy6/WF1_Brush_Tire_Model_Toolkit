@@ -6,10 +6,9 @@
 <meta content="pandoc" name="generator"/>
 <meta content="width=device-width, initial-scale=1.0, user-scalable=yes" name="viewport"/>
 <title>Parameter Activation Matrix</title>
-
 <style>*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;color:#233143;background:#edf1f5;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.62;font-size:16px}main{max-width:1070px;margin:auto;padding:36px 36px 70px;background:#fff;box-shadow:0 0 30px #23314312}header{border-top:7px solid #1768ac;padding:30px 0 18px;border-bottom:1px solid #ccd7e0}header h1{font-size:clamp(28px,5vw,43px);letter-spacing:-.03em;line-height:1.12;margin:7px 0 10px}header p{max-width:75ch;color:#425870}header small{color:#1768ac;font-weight:650;letter-spacing:.11em;text-transform:uppercase}nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:18px 0}nav a{display:block;border:1px solid #c8d6e0;padding:13px 15px;border-radius:6px;color:#1768ac;text-decoration:none;font-weight:600}nav a:hover{background:#edf5fa}article{padding:42px 0;border-bottom:1px solid #c8d6e0}article>h1:first-child{font-size:clamp(24px,4vw,36px);line-height:1.18;color:#102f4b;border-bottom:3px solid #1768ac;padding-bottom:13px;margin:0 0 20px}h2{font-size:24px;color:#173c59;line-height:1.25;margin:1.65em 0 .45em;padding-bottom:7px;border-bottom:1px solid #dfe6ed}h3{font-size:19px;color:#234862;margin:1.4em 0 .35em}p{margin:.65em 0 1em}a{color:#1768ac}strong{color:#102f4b}table{border-collapse:collapse;width:100%;margin:1em 0 1.4em;font-size:.94rem;display:block;overflow-x:auto}thead th{background:#e8f0f7;color:#173c59;font-weight:700;text-align:left}th,td{border-bottom:1px solid #d7e1e9;padding:9px 11px;text-align:left;vertical-align:top}tbody tr:nth-child(even){background:#f8fafc}figure{margin:24px auto 28px;padding:12px;border:1px solid #d3dee7;border-radius:7px;background:white;max-width:920px;text-align:center}figure img{max-width:100%;height:auto;display:block;margin:auto}figcaption{text-align:left;font-size:.9rem;line-height:1.45;color:#526477;padding:10px 12px 4px}math[display=block]{display:block;max-width:100%;overflow-x:auto;background:#f2f6fa;padding:14px 16px;border-left:3px solid #1768ac;margin:16px 0;text-align:center}code{font-family:Consolas,monospace;font-size:.93em;background:#eef3f6;padding:.1em .2em;border-radius:3px}ol,ul{padding-left:1.7em}li{margin:.3em 0}.back{font-size:.9rem}.note{font-size:.9rem;color:#526477}@media(max-width:650px){main{padding:20px 16px}nav{grid-template-columns:1fr}figure{padding:4px}math[display=block]{padding:10px 8px}article{padding-top:30px}}@media print{body{background:white}main{box-shadow:none;padding:0;max-width:none}figure,table,math[display=block]{break-inside:avoid}article{break-before:page}nav,.back{display:none}}
 #TOC{border:1px solid #c8d6e0;padding:14px 20px;margin-bottom:25px}#TOC ul{margin:.25em 0}h4{color:#315372;font-size:16px;margin:1.15em 0 .35em}h2,h3,h4{scroll-margin-top:12px} .display.math{display:block;overflow-x:auto;background:#f2f6fa;padding:12px}img{max-width:100%;height:auto}</style></head>
-<body><main><nav><a href"Wiki/WF1_tire-physics.html">Brush Tire Model</a> · <a href"Wiki/WF1_vpdp.html">.vpdp</a> · <a href"Wiki/WF1_vtif.html">.vtif</a> · <a href"Wiki/WF1_vtir.html">.vtir</a> · <a href"Wiki/WF1_matrix.html">Activation matrix</a></nav>
+<body><main><nav><a href"wiki="" wf1_tire-physics.html"="">Brush Tire Model</a> · <a href"wiki="" wf1_vpdp.html"="">.vpdp</a> · <a href"wiki="" wf1_vtif.html"="">.vtif</a> · <a href"wiki="" wf1_vtir.html"="">.vtir</a> · <a href"wiki="" wf1_matrix.html"="">Activation matrix</a></nav>
 <nav id="TOC" role="doc-toc">
 <ul>
 <li><a href="#model-selection-and-parameter-activation" id="toc-model-selection-and-parameter-activation">Model selection and
@@ -24,22 +23,21 @@ parameter variations and observed behavior</a></li>
 <h2 id="model-selection-and-parameter-activation">Model selection and
 parameter activation</h2>
 <h3 id="friction-model-terminology">Friction model terminology</h3>
-<p><strong>Temperature-shifted friction (TSF)</strong> uses the
+<p><strong>Temperature Shifter Friction (TSF)</strong> uses the
 WLF-shifted slip-speed master curve for sliding friction, a separate
 tread-temperature multiplier for static friction, and Speed Sensitivity
-for sliding. <strong>Direct slip-speed friction (DSF)</strong> uses
+for sliding. <strong>Direct Slip Speed Friction (DSSF)</strong> uses
 independent static and sliding modified log-Gaussian curves of actual
 resultant slip speed; it bypasses WLF, static-temperature grip and Speed
 Sensitivity. Thermal heating and cooling remain active in both modes.
 These descriptive names are documentation terminology, not BagEdit field
 names.</p>
-<p>Independently, <strong>load-dependent stiffness curves (LDS)</strong>
-use the imported Lat/Lon stiffness curves, and <strong>target-slip
-stiffness (TSS)</strong> replaces them when Optimal Slipangle is
+<p>Independently, <strong>Load Dependent Stiffness Curves (LDS)</strong>
+use the imported Lat/Lon stiffness curves, and <strong>Target Slip Stiffness (TSS)</strong> replaces them when Optimal Slipangle is
 positive. Twist and Bend are not switched off. The combinations are A =
-TSF + LDS, B = TSF + TSS, C = DSF + LDS, D = DSF + TSS.</p>
+TSF + LDS, B = TSF + TSS, C = DSSF + LDS, D = DSSF + TSS.</p>
 <p>The two selectors are independent. Static Friction Curve Peak Grip
-chooses the friction law (0 = TSF, positive = DSF). Optimal Slipangle
+chooses the friction law (0 = TSF, positive = DSSF). Optimal Slipangle
 chooses the tread stiffness law (0 = imported curves, positive =
 target). Four combinations share the same brush mechanism; positive
 Optimal Slipangle does not disable twist or bend. Asterisks indicate
@@ -47,7 +45,7 @@ interactions not individually isolated. Negative Load Gain is
 interpreted algebraically; valid input −10 to +10, Optimal Slipangle
 0–30°.</p>
 <figure>
-<img alt="Model flow" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAwIDY2NSIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJXRjEgbW9kZWwgc2VsZWN0aW9uIGFuZCBjb21tb24gYnJ1c2ggc29sdmVyIj48ZGVmcz48bWFya2VyIGlkPSJhcnIiIG1hcmtlcldpZHRoPSIxMCIgbWFya2VySGVpZ2h0PSI4IiByZWZYPSI4IiByZWZZPSI0IiBvcmllbnQ9ImF1dG8iPjxwYXRoIGQ9Ik0wIDBMOSA0TDAgOFoiIGZpbGw9IiM2Njc5OGEiLz48L21hcmtlcj48L2RlZnM+PHJlY3Qgd2lkdGg9IjEwMDAiIGhlaWdodD0iNjY1IiByeD0iMTIiIGZpbGw9IiNmNWY4ZmMiLz48ZyBmb250LWZhbWlseT0iQXJpYWwsc2Fucy1zZXJpZiIgZmlsbD0iIzE3MmIzYiIgdGV4dC1hbmNob3I9Im1pZGRsZSI+PHJlY3QgeD0iMjI1IiB5PSIxNCIgd2lkdGg9IjU1MCIgaGVpZ2h0PSI2MCIgcng9IjkiIGZpbGw9IiNkYmU0ZWQiIHN0cm9rZT0iIzczODk5YiIgc3Ryb2tlLXdpZHRoPSIyIi8+PHRleHQgeD0iNTAwLjAiIHk9IjM2IiBmb250LXNpemU9IjE3IiBmb250LXdlaWdodD0iNzAwIj5TZWxlY3RlZCAudnRpZiAvIC52dGlyICsgYXBwbGllZCAudnBkcDwvdGV4dD48dGV4dCB4PSI1MDAuMCIgeT0iNTYiIGZvbnQtc2l6ZT0iMTQiIGZvbnQtd2VpZ2h0PSI0MDAiPkNvbW1vbiB0aXJlIGdlb21ldHJ5IGFuZCBjb250YWN0IHBhdGNoPC90ZXh0PjxwYXRoIGQ9Ik01MDAgNzQgVjkzIEgyNTAgVjExMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNjY3OThhIiBzdHJva2Utd2lkdGg9IjIiIG1hcmtlci1lbmQ9InVybCgjYXJyKSIvPjxwYXRoIGQ9Ik01MDAgNzQgVjkzIEg3NTAgVjExMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNjY3OThhIiBzdHJva2Utd2lkdGg9IjIiIG1hcmtlci1lbmQ9InVybCgjYXJyKSIvPjxyZWN0IHg9IjI4IiB5PSIxMTAiIHdpZHRoPSI0NDQiIGhlaWdodD0iNjIiIHJ4PSI5IiBmaWxsPSIjZGJlYWZlIiBzdHJva2U9IiM0Zjg2YmIiIHN0cm9rZS13aWR0aD0iMiIvPjx0ZXh0IHg9IjI1MC4wIiB5PSIxMzIiIGZvbnQtc2l6ZT0iMTciIGZvbnQtd2VpZ2h0PSI3MDAiPk9wdGltYWwgU2xpcGFuZ2xlPC90ZXh0Pjx0ZXh0IHg9IjI1MC4wIiB5PSIxNTIiIGZvbnQtc2l6ZT0iMTQiIGZvbnQtd2VpZ2h0PSI0MDAiPkluZGVwZW5kZW50IHN0aWZmbmVzcyBzZWxlY3RvcjwvdGV4dD48cmVjdCB4PSI1MjgiIHk9IjExMCIgd2lkdGg9IjQ0NCIgaGVpZ2h0PSI2MiIgcng9IjkiIGZpbGw9IiNlZWUxZjgiIHN0cm9rZT0iIzk2NzFiYyIgc3Ryb2tlLXdpZHRoPSIyIi8+PHRleHQgeD0iNzUwLjAiIHk9IjEzMiIgZm9udC1zaXplPSIxNyIgZm9udC13ZWlnaHQ9IjcwMCI+U3RhdGljIEZyaWN0aW9uIEN1cnZlIFBlYWsgR3JpcDwvdGV4dD48dGV4dCB4PSI3NTAuMCIgeT0iMTUyIiBmb250LXNpemU9IjE0IiBmb250LXdlaWdodD0iNDAwIj5JbmRlcGVuZGVudCBmcmljdGlvbiBzZWxlY3RvcjwvdGV4dD48cGF0aCBkPSJNMjUwIDE3MiBWMTg5IEgxMzggVjIwNyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNjY3OThhIiBzdHJva2Utd2lkdGg9IjIiIG1hcmtlci1lbmQ9InVybCgjYXJyKSIvPjxwYXRoIGQ9Ik0yNTAgMTcyIFYxODkgSDM2MiBWMjA3IiBmaWxsPSJub25lIiBzdHJva2U9IiM2Njc5OGEiIHN0cm9rZS13aWR0aD0iMiIgbWFya2VyLWVuZD0idXJsKCNhcnIpIi8+PHBhdGggZD0iTTc1MCAxNzIgVjE4OSBINjM4IFYyMDciIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzY2Nzk4YSIgc3Ryb2tlLXdpZHRoPSIyIiBtYXJrZXItZW5kPSJ1cmwoI2FycikiLz48cGF0aCBkPSJNNzUwIDE3MiBWMTg5IEg4NjIgVjIwNyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNjY3OThhIiBzdHJva2Utd2lkdGg9IjIiIG1hcmtlci1lbmQ9InVybCgjYXJyKSIvPjxyZWN0IHg9IjI4IiB5PSIyMDciIHdpZHRoPSIyMjAiIGhlaWdodD0iODUiIHJ4PSI5IiBmaWxsPSIjZGJlYWZlIiBzdHJva2U9IiM0Zjg2YmIiIHN0cm9rZS13aWR0aD0iMiIvPjx0ZXh0IHg9IjEzOC4wIiB5PSIyMjkiIGZvbnQtc2l6ZT0iMTciIGZvbnQtd2VpZ2h0PSI3MDAiPjA8L3RleHQ+PHRleHQgeD0iMTM4LjAiIHk9IjI0OSIgZm9udC1zaXplPSIxNCIgZm9udC13ZWlnaHQ9IjQwMCI+TERTIOKAlCBzdGlmZm5lc3MgY3VydmVzPC90ZXh0Pjx0ZXh0IHg9IjEzOC4wIiB5PSIyNjkiIGZvbnQtc2l6ZT0iMTQiIGZvbnQtd2VpZ2h0PSI0MDAiPkxvYWQgR2FpbiBieXBhc3NlZDwvdGV4dD48cmVjdCB4PSIyNTIiIHk9IjIwNyIgd2lkdGg9IjIyMCIgaGVpZ2h0PSI4NSIgcng9IjkiIGZpbGw9IiNkYmVhZmUiIHN0cm9rZT0iIzRmODZiYiIgc3Ryb2tlLXdpZHRoPSIyIi8+PHRleHQgeD0iMzYyLjAiIHk9IjIyOSIgZm9udC1zaXplPSIxNyIgZm9udC13ZWlnaHQ9IjcwMCI+Jmd0OyAwPC90ZXh0Pjx0ZXh0IHg9IjM2Mi4wIiB5PSIyNDkiIGZvbnQtc2l6ZT0iMTQiIGZvbnQtd2VpZ2h0PSI0MDAiPlRTUyDigJQgdGFyZ2V0IGt4IC8ga3k8L3RleHQ+PHRleHQgeD0iMzYyLjAiIHk9IjI2OSIgZm9udC1zaXplPSIxNCIgZm9udC13ZWlnaHQ9IjQwMCI+U2lnbmVkIGdhaW47IHR3aXN0L2JlbmQgYWN0aXZlPC90ZXh0PjxyZWN0IHg9IjUyOCIgeT0iMjA3IiB3aWR0aD0iMjIwIiBoZWlnaHQ9Ijg1IiByeD0iOSIgZmlsbD0iI2VlZTFmOCIgc3Ryb2tlPSIjOTY3MWJjIiBzdHJva2Utd2lkdGg9IjIiLz48dGV4dCB4PSI2MzguMCIgeT0iMjI5IiBmb250LXNpemU9IjE3IiBmb250LXdlaWdodD0iNzAwIj4wPC90ZXh0Pjx0ZXh0IHg9IjYzOC4wIiB5PSIyNDkiIGZvbnQtc2l6ZT0iMTQiIGZvbnQtd2VpZ2h0PSI0MDAiPlRTRiDigJQgV0xGICsgc3RhdGljIFQ8L3RleHQ+PHRleHQgeD0iNjM4LjAiIHk9IjI2OSIgZm9udC1zaXplPSIxNCIgZm9udC13ZWlnaHQ9IjQwMCI+U3BlZWQgU2Vuc2l0aXZpdHkgYXBwbGllczwvdGV4dD48cmVjdCB4PSI3NTIiIHk9IjIwNyIgd2lkdGg9IjIyMCIgaGVpZ2h0PSI4NSIgcng9IjkiIGZpbGw9IiNlZWUxZjgiIHN0cm9rZT0iIzk2NzFiYyIgc3Ryb2tlLXdpZHRoPSIyIi8+PHRleHQgeD0iODYyLjAiIHk9IjIyOSIgZm9udC1zaXplPSIxNyIgZm9udC13ZWlnaHQ9IjcwMCI+Jmd0OyAwPC90ZXh0Pjx0ZXh0IHg9Ijg2Mi4wIiB5PSIyNDkiIGZvbnQtc2l6ZT0iMTQiIGZvbnQtd2VpZ2h0PSI0MDAiPkRTRiDigJQgc2xpcC1zcGVlZCBjdXJ2ZXM8L3RleHQ+PHRleHQgeD0iODYyLjAiIHk9IjI2OSIgZm9udC1zaXplPSIxNCIgZm9udC13ZWlnaHQ9IjQwMCI+V0xGIC8gc3RhdGljIFQgLyBzcGVlZCBieXBhc3M8L3RleHQ+PHBhdGggZD0iTTEzOCAyOTIgVjMxMCBINTAwIFYzMzIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzY2Nzk4YSIgc3Ryb2tlLXdpZHRoPSIyIiBtYXJrZXItZW5kPSJ1cmwoI2FycikiLz48cGF0aCBkPSJNMzYyIDI5MiBWMzEwIEg1MDAgVjMzMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNjY3OThhIiBzdHJva2Utd2lkdGg9IjIiIG1hcmtlci1lbmQ9InVybCgjYXJyKSIvPjxwYXRoIGQ9Ik02MzggMjkyIFYzMTAgSDUwMCBWMzMyIiBmaWxsPSJub25lIiBzdHJva2U9IiM2Njc5OGEiIHN0cm9rZS13aWR0aD0iMiIgbWFya2VyLWVuZD0idXJsKCNhcnIpIi8+PHBhdGggZD0iTTg2MiAyOTIgVjMxMCBINTAwIFYzMzIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzY2Nzk4YSIgc3Ryb2tlLXdpZHRoPSIyIiBtYXJrZXItZW5kPSJ1cmwoI2FycikiLz48cmVjdCB4PSIxODAiIHk9IjMzMiIgd2lkdGg9IjY0MCIgaGVpZ2h0PSI3MiIgcng9IjkiIGZpbGw9IiNkYmU0ZWQiIHN0cm9rZT0iIzczODk5YiIgc3Ryb2tlLXdpZHRoPSIyIi8+PHRleHQgeD0iNTAwLjAiIHk9IjM1NCIgZm9udC1zaXplPSIxNyIgZm9udC13ZWlnaHQ9IjcwMCI+RGlyZWN0aW9uYWwgZWxhc3RpYyBkZW1hbmQgYW5kIGVmZmVjdGl2ZSBmcmljdGlvbjwvdGV4dD48dGV4dCB4PSI1MDAuMCIgeT0iMzc0IiBmb250LXNpemU9IjE0IiBmb250LXdlaWdodD0iNDAwIj5Mb2FkIHNlbnNpdGl2aXR5OyBjb21wYXJlIHN0YXRpYyB2cyBzbGlkaW5nIGFmdGVyIGFsbCBhY3RpdmUgc2NhbGluZzwvdGV4dD48cGF0aCBkPSJNNTAwIDQwNCBWNDI0IiBmaWxsPSJub25lIiBzdHJva2U9IiM2Njc5OGEiIHN0cm9rZS13aWR0aD0iMiIgbWFya2VyLWVuZD0idXJsKCNhcnIpIi8+PHJlY3QgeD0iMTgwIiB5PSI0MjQiIHdpZHRoPSI2NDAiIGhlaWdodD0iNjYiIHJ4PSI5IiBmaWxsPSIjZDlmMmU4IiBzdHJva2U9IiMzODg4NmYiIHN0cm9rZS13aWR0aD0iMiIvPjx0ZXh0IHg9IjUwMC4wIiB5PSI0NDYiIGZvbnQtc2l6ZT0iMTciIGZvbnQtd2VpZ2h0PSI3MDAiPkNvbW1vbiBsb2NhbCBicnVzaCBjYWxjdWxhdGlvbjwvdGV4dD48dGV4dCB4PSI1MDAuMCIgeT0iNDY2IiBmb250LXNpemU9IjE0IiBmb250LXdlaWdodD0iNDAwIj5QcmVzc3VyZSB3ZWlnaHRzIOKGkiBzdGlja2luZyBvciBhbmlzb3Ryb3BpYyBzbGlkaW5nIOKGkiBzdW0gZm9yY2VzPC90ZXh0PjxwYXRoIGQ9Ik01MDAgNDkwIFY1MTAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzY2Nzk4YSIgc3Ryb2tlLXdpZHRoPSIyIiBtYXJrZXItZW5kPSJ1cmwoI2FycikiLz48cmVjdCB4PSIxODAiIHk9IjUxMCIgd2lkdGg9IjY0MCIgaGVpZ2h0PSI2MyIgcng9IjkiIGZpbGw9IiNkYmU0ZWQiIHN0cm9rZT0iIzczODk5YiIgc3Ryb2tlLXdpZHRoPSIyIi8+PHRleHQgeD0iNTAwLjAiIHk9IjUzMiIgZm9udC1zaXplPSIxNyIgZm9udC13ZWlnaHQ9IjcwMCI+U2Vjb25kYXJ5IGNvbnRyaWJ1dGlvbnM8L3RleHQ+PHRleHQgeD0iNTAwLjAiIHk9IjU1MiIgZm9udC1zaXplPSIxNCIgZm9udC13ZWlnaHQ9IjQwMCI+VmlzY29zaXR5OyByb2xsaW5nIGJhc2UgLyBTYSAvIG1hc3M7IG1vbWVudHM7IGZyaWN0aW9uIGhlYXQgYW5kIGV4Y2hhbmdlPC90ZXh0PjxwYXRoIGQ9Ik01MDAgNTczIFY1OTMiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzY2Nzk4YSIgc3Ryb2tlLXdpZHRoPSIyIiBtYXJrZXItZW5kPSJ1cmwoI2FycikiLz48cmVjdCB4PSIxODAiIHk9IjU5MyIgd2lkdGg9IjY0MCIgaGVpZ2h0PSI1OCIgcng9IjkiIGZpbGw9IiNkOWYyZTgiIHN0cm9rZT0iIzM4ODg2ZiIgc3Ryb2tlLXdpZHRoPSIyIi8+PHRleHQgeD0iNTAwLjAiIHk9IjYxNSIgZm9udC1zaXplPSIxNyIgZm9udC13ZWlnaHQ9IjcwMCI+T3V0cHV0czogZm9yY2VzLCBtb21lbnRzLCB0ZW1wZXJhdHVyZXM8L3RleHQ+PHRleHQgeD0iNTAwLjAiIHk9IjYzNSIgZm9udC1zaXplPSIxNCIgZm9udC13ZWlnaHQ9IjQwMCI+Q29uY2VwdHVhbCBkZXBlbmRlbmN5IGZsb3c7IGV4YWN0IGVuZ2luZSBleGVjdXRpb24gb3JkZXIgbm90IGVzdGFibGlzaGVkPC90ZXh0PjwvZz48L3N2Zz4="/>
+<img alt="Model flow" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAwIDg5MCIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJXRjEgaW5kZXBlbmRlbnQgZnJpY3Rpb24gYW5kIHN0aWZmbmVzcyBzZWxlY3Rpb25zIj48ZGVmcz48bWFya2VyIGlkPSJhcnIiIG1hcmtlcldpZHRoPSIxMCIgbWFya2VySGVpZ2h0PSI4IiByZWZYPSI4IiByZWZZPSI0IiBvcmllbnQ9ImF1dG8iPjxwYXRoIGQ9Ik0wIDBMOSA0TDAgOFoiIGZpbGw9IiM2Njc5OGEiLz48L21hcmtlcj48L2RlZnM+PHJlY3Qgd2lkdGg9IjEyMDAiIGhlaWdodD0iODkwIiByeD0iMTIiIGZpbGw9IiNmNWY4ZmMiLz48ZyBmb250LWZhbWlseT0iQXJpYWwsc2Fucy1zZXJpZiIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZmlsbD0iIzE3MmIzYiI+PHJlY3QgeD0iMjYwIiB5PSIxNSIgd2lkdGg9IjY4MCIgaGVpZ2h0PSI2OCIgcng9IjkiIGZpbGw9IiNkYmU0ZWQiIHN0cm9rZT0iIzczODk5YiIgc3Ryb2tlLXdpZHRoPSIyIi8+PHRleHQgeD0iNjAwLjAiIHk9IjQ0LjAiIGZvbnQtc2l6ZT0iMTgiIGZvbnQtd2VpZ2h0PSI3MDAiPlNlbGVjdGVkIC52dGlmIC8gLnZ0aXIgKyBhcHBsaWVkIC52cGRwPC90ZXh0Pjx0ZXh0IHg9IjYwMC4wIiB5PSI2Ni4wIiBmb250LXNpemU9IjE1IiBmb250LXdlaWdodD0iNDAwIj5Db21tb24gdGlyZSBnZW9tZXRyeSBhbmQgY29udGFjdCBwYXRjaDwvdGV4dD48cGF0aCBkPSJNNjAwIDgzIFYxMDAgSDMwMCBWMTE4IiBmaWxsPSJub25lIiBzdHJva2U9IiM2Njc5OGEiIHN0cm9rZS13aWR0aD0iMiIgbWFya2VyLWVuZD0idXJsKCNhcnIpIi8+PHBhdGggZD0iTTYwMCA4MyBWMTAwIEg5MDAgVjExOCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNjY3OThhIiBzdHJva2Utd2lkdGg9IjIiIG1hcmtlci1lbmQ9InVybCgjYXJyKSIvPjxyZWN0IHg9IjMwIiB5PSIxMTgiIHdpZHRoPSI1NDAiIGhlaWdodD0iNjAiIHJ4PSI5IiBmaWxsPSIjZWVlMWY4IiBzdHJva2U9IiM5NjcxYmMiIHN0cm9rZS13aWR0aD0iMiIvPjx0ZXh0IHg9IjMwMC4wIiB5PSIxNDMuMCIgZm9udC1zaXplPSIxOCIgZm9udC13ZWlnaHQ9IjcwMCI+U3RhdGljIEZyaWN0aW9uIEN1cnZlIFBlYWsgR3JpcDwvdGV4dD48dGV4dCB4PSIzMDAuMCIgeT0iMTY1LjAiIGZvbnQtc2l6ZT0iMTUiIGZvbnQtd2VpZ2h0PSI0MDAiPkluZGVwZW5kZW50IGZyaWN0aW9uIHNlbGVjdG9yPC90ZXh0PjxyZWN0IHg9IjYzMCIgeT0iMTE4IiB3aWR0aD0iNTQwIiBoZWlnaHQ9IjYwIiByeD0iOSIgZmlsbD0iI2RiZWFmZSIgc3Ryb2tlPSIjNGY4NmJiIiBzdHJva2Utd2lkdGg9IjIiLz48dGV4dCB4PSI5MDAuMCIgeT0iMTQzLjAiIGZvbnQtc2l6ZT0iMTgiIGZvbnQtd2VpZ2h0PSI3MDAiPk9wdGltYWwgU2xpcGFuZ2xlPC90ZXh0Pjx0ZXh0IHg9IjkwMC4wIiB5PSIxNjUuMCIgZm9udC1zaXplPSIxNSIgZm9udC13ZWlnaHQ9IjQwMCI+SW5kZXBlbmRlbnQgc3RpZmZuZXNzIHNlbGVjdG9yPC90ZXh0PjxwYXRoIGQ9Ik0zMDAgMTc4IFYxOTMgSDE2NSBWMjA4IiBmaWxsPSJub25lIiBzdHJva2U9IiM2Njc5OGEiIHN0cm9rZS13aWR0aD0iMiIgbWFya2VyLWVuZD0idXJsKCNhcnIpIi8+PHBhdGggZD0iTTMwMCAxNzggVjE5MyBINDM1IFYyMDgiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzY2Nzk4YSIgc3Ryb2tlLXdpZHRoPSIyIiBtYXJrZXItZW5kPSJ1cmwoI2FycikiLz48cGF0aCBkPSJNOTAwIDE3OCBWMTkzIEg3NjUgVjIwOCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNjY3OThhIiBzdHJva2Utd2lkdGg9IjIiIG1hcmtlci1lbmQ9InVybCgjYXJyKSIvPjxwYXRoIGQ9Ik05MDAgMTc4IFYxOTMgSDEwMzUgVjIwOCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNjY3OThhIiBzdHJva2Utd2lkdGg9IjIiIG1hcmtlci1lbmQ9InVybCgjYXJyKSIvPjxyZWN0IHg9IjMwIiB5PSIyMDgiIHdpZHRoPSIyNzAiIGhlaWdodD0iMTAwIiByeD0iOSIgZmlsbD0iI2VlZTFmOCIgc3Ryb2tlPSIjOTY3MWJjIiBzdHJva2Utd2lkdGg9IjIiLz48dGV4dCB4PSIxNjUuMCIgeT0iMjQyLjAiIGZvbnQtc2l6ZT0iMTciIGZvbnQtd2VpZ2h0PSI3MDAiPjAg4oaSIFRTRjwvdGV4dD48dGV4dCB4PSIxNjUuMCIgeT0iMjY0LjAiIGZvbnQtc2l6ZT0iMTUiIGZvbnQtd2VpZ2h0PSI0MDAiPlRlbXBlcmF0dXJlIFNoaWZ0ZXIgRnJpY3Rpb248L3RleHQ+PHRleHQgeD0iMTY1LjAiIHk9IjI4Ni4wIiBmb250LXNpemU9IjE1IiBmb250LXdlaWdodD0iNDAwIj5XTEYgKyBzdGF0aWMgVDsgU3BlZWQgU2Vuc2l0aXZpdHk8L3RleHQ+PHJlY3QgeD0iMzAwIiB5PSIyMDgiIHdpZHRoPSIyNzAiIGhlaWdodD0iMTAwIiByeD0iOSIgZmlsbD0iI2VlZTFmOCIgc3Ryb2tlPSIjOTY3MWJjIiBzdHJva2Utd2lkdGg9IjIiLz48dGV4dCB4PSI0MzUuMCIgeT0iMjQyLjAiIGZvbnQtc2l6ZT0iMTciIGZvbnQtd2VpZ2h0PSI3MDAiPiZndDsgMCDihpIgRFNTRjwvdGV4dD48dGV4dCB4PSI0MzUuMCIgeT0iMjY0LjAiIGZvbnQtc2l6ZT0iMTUiIGZvbnQtd2VpZ2h0PSI0MDAiPkRpcmVjdCBTbGlwIFNwZWVkIEZyaWN0aW9uPC90ZXh0Pjx0ZXh0IHg9IjQzNS4wIiB5PSIyODYuMCIgZm9udC1zaXplPSIxNSIgZm9udC13ZWlnaHQ9IjQwMCI+V0xGIC8gc3RhdGljIFQgLyBzcGVlZCBieXBhc3M8L3RleHQ+PHJlY3QgeD0iNjMwIiB5PSIyMDgiIHdpZHRoPSIyNzAiIGhlaWdodD0iMTAwIiByeD0iOSIgZmlsbD0iI2RiZWFmZSIgc3Ryb2tlPSIjNGY4NmJiIiBzdHJva2Utd2lkdGg9IjIiLz48dGV4dCB4PSI3NjUuMCIgeT0iMjQyLjAiIGZvbnQtc2l6ZT0iMTciIGZvbnQtd2VpZ2h0PSI3MDAiPjAg4oaSIExEUzwvdGV4dD48dGV4dCB4PSI3NjUuMCIgeT0iMjY0LjAiIGZvbnQtc2l6ZT0iMTUiIGZvbnQtd2VpZ2h0PSI0MDAiPkxvYWQgRGVwZW5kZW50IFN0aWZmbmVzcyBDdXJ2ZXM8L3RleHQ+PHRleHQgeD0iNzY1LjAiIHk9IjI4Ni4wIiBmb250LXNpemU9IjE1IiBmb250LXdlaWdodD0iNDAwIj5Mb2FkIEdhaW4gSyBieXBhc3NlZDwvdGV4dD48cmVjdCB4PSI5MDAiIHk9IjIwOCIgd2lkdGg9IjI3MCIgaGVpZ2h0PSIxMDAiIHJ4PSI5IiBmaWxsPSIjZGJlYWZlIiBzdHJva2U9IiM0Zjg2YmIiIHN0cm9rZS13aWR0aD0iMiIvPjx0ZXh0IHg9IjEwMzUuMCIgeT0iMjQyLjAiIGZvbnQtc2l6ZT0iMTciIGZvbnQtd2VpZ2h0PSI3MDAiPiZndDsgMCDihpIgVFNTPC90ZXh0Pjx0ZXh0IHg9IjEwMzUuMCIgeT0iMjY0LjAiIGZvbnQtc2l6ZT0iMTUiIGZvbnQtd2VpZ2h0PSI0MDAiPlRhcmdldCBTbGlwIFN0aWZmbmVzczwvdGV4dD48dGV4dCB4PSIxMDM1LjAiIHk9IjI4Ni4wIiBmb250LXNpemU9IjE1IiBmb250LXdlaWdodD0iNDAwIj5TaWduZWQgTG9hZCBHYWluOyB0d2lzdC9iZW5kIGFjdGl2ZTwvdGV4dD48cGF0aCBkPSJNMTY1IDMwOCBWMzI4IEg2MDAgVjM0NSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNjY3OThhIiBzdHJva2Utd2lkdGg9IjIiIG1hcmtlci1lbmQ9InVybCgjYXJyKSIvPjxwYXRoIGQ9Ik00MzUgMzA4IFYzMjggSDYwMCBWMzQ1IiBmaWxsPSJub25lIiBzdHJva2U9IiM2Njc5OGEiIHN0cm9rZS13aWR0aD0iMiIgbWFya2VyLWVuZD0idXJsKCNhcnIpIi8+PHBhdGggZD0iTTc2NSAzMDggVjMyOCBINjAwIFYzNDUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzY2Nzk4YSIgc3Ryb2tlLXdpZHRoPSIyIiBtYXJrZXItZW5kPSJ1cmwoI2FycikiLz48cGF0aCBkPSJNMTAzNSAzMDggVjMyOCBINjAwIFYzNDUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzY2Nzk4YSIgc3Ryb2tlLXdpZHRoPSIyIiBtYXJrZXItZW5kPSJ1cmwoI2FycikiLz48cmVjdCB4PSI5MCIgeT0iMzQ1IiB3aWR0aD0iMTAyMCIgaGVpZ2h0PSI2NiIgcng9IjkiIGZpbGw9IiNkYmU0ZWQiIHN0cm9rZT0iIzczODk5YiIgc3Ryb2tlLXdpZHRoPSIyIi8+PHRleHQgeD0iNjAwLjAiIHk9IjM3My4wIiBmb250LXNpemU9IjE4IiBmb250LXdlaWdodD0iNzAwIj5JbmRlcGVuZGVudCBzZWxlY3Rpb25zIOKGkiBmb3VyIGNvbWJpbmF0aW9uczwvdGV4dD48dGV4dCB4PSI2MDAuMCIgeT0iMzk1LjAiIGZvbnQtc2l6ZT0iMTUiIGZvbnQtd2VpZ2h0PSI0MDAiPk9uZSBmcmljdGlvbiBsYXcgKyBvbmUgc3RpZmZuZXNzIGxhdzsgbm90IGZvdXIgdW5yZWxhdGVkIGJydXNoIHNvbHZlcnM8L3RleHQ+PHBhdGggZD0iTTYwMCA0MTEgVjQyNSBIMjEwIFY0MzkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzY2Nzk4YSIgc3Ryb2tlLXdpZHRoPSIyIiBtYXJrZXItZW5kPSJ1cmwoI2FycikiLz48cmVjdCB4PSI5MCIgeT0iNDM5IiB3aWR0aD0iMjQwIiBoZWlnaHQ9IjYyIiByeD0iOSIgZmlsbD0iI2U4ZjBmNyIgc3Ryb2tlPSIjNzE4YjljIiBzdHJva2Utd2lkdGg9IjIiLz48dGV4dCB4PSIyMTAuMCIgeT0iNDY1LjAiIGZvbnQtc2l6ZT0iMTgiIGZvbnQtd2VpZ2h0PSI3MDAiPk1vZGVsIEE8L3RleHQ+PHRleHQgeD0iMjEwLjAiIHk9IjQ4Ny4wIiBmb250LXNpemU9IjE1IiBmb250LXdlaWdodD0iNDAwIj5UU0YgKyBMRFM8L3RleHQ+PHBhdGggZD0iTTYwMCA0MTEgVjQyNSBINDcwIFY0MzkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzY2Nzk4YSIgc3Ryb2tlLXdpZHRoPSIyIiBtYXJrZXItZW5kPSJ1cmwoI2FycikiLz48cmVjdCB4PSIzNTAiIHk9IjQzOSIgd2lkdGg9IjI0MCIgaGVpZ2h0PSI2MiIgcng9IjkiIGZpbGw9IiNlOGYwZjciIHN0cm9rZT0iIzcxOGI5YyIgc3Ryb2tlLXdpZHRoPSIyIi8+PHRleHQgeD0iNDcwLjAiIHk9IjQ2NS4wIiBmb250LXNpemU9IjE4IiBmb250LXdlaWdodD0iNzAwIj5Nb2RlbCBCPC90ZXh0Pjx0ZXh0IHg9IjQ3MC4wIiB5PSI0ODcuMCIgZm9udC1zaXplPSIxNSIgZm9udC13ZWlnaHQ9IjQwMCI+VFNGICsgVFNTPC90ZXh0PjxwYXRoIGQ9Ik02MDAgNDExIFY0MjUgSDczMCBWNDM5IiBmaWxsPSJub25lIiBzdHJva2U9IiM2Njc5OGEiIHN0cm9rZS13aWR0aD0iMiIgbWFya2VyLWVuZD0idXJsKCNhcnIpIi8+PHJlY3QgeD0iNjEwIiB5PSI0MzkiIHdpZHRoPSIyNDAiIGhlaWdodD0iNjIiIHJ4PSI5IiBmaWxsPSIjZThmMGY3IiBzdHJva2U9IiM3MThiOWMiIHN0cm9rZS13aWR0aD0iMiIvPjx0ZXh0IHg9IjczMC4wIiB5PSI0NjUuMCIgZm9udC1zaXplPSIxOCIgZm9udC13ZWlnaHQ9IjcwMCI+TW9kZWwgQzwvdGV4dD48dGV4dCB4PSI3MzAuMCIgeT0iNDg3LjAiIGZvbnQtc2l6ZT0iMTUiIGZvbnQtd2VpZ2h0PSI0MDAiPkRTU0YgKyBMRFM8L3RleHQ+PHBhdGggZD0iTTYwMCA0MTEgVjQyNSBIOTkwIFY0MzkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzY2Nzk4YSIgc3Ryb2tlLXdpZHRoPSIyIiBtYXJrZXItZW5kPSJ1cmwoI2FycikiLz48cmVjdCB4PSI4NzAiIHk9IjQzOSIgd2lkdGg9IjI0MCIgaGVpZ2h0PSI2MiIgcng9IjkiIGZpbGw9IiNlOGYwZjciIHN0cm9rZT0iIzcxOGI5YyIgc3Ryb2tlLXdpZHRoPSIyIi8+PHRleHQgeD0iOTkwLjAiIHk9IjQ2NS4wIiBmb250LXNpemU9IjE4IiBmb250LXdlaWdodD0iNzAwIj5Nb2RlbCBEPC90ZXh0Pjx0ZXh0IHg9Ijk5MC4wIiB5PSI0ODcuMCIgZm9udC1zaXplPSIxNSIgZm9udC13ZWlnaHQ9IjQwMCI+RFNTRiArIFRTUzwvdGV4dD48cGF0aCBkPSJNMjEwIDUwMSBWNTE4IEg2MDAgVjUzMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNjY3OThhIiBzdHJva2Utd2lkdGg9IjIiIG1hcmtlci1lbmQ9InVybCgjYXJyKSIvPjxwYXRoIGQ9Ik00NzAgNTAxIFY1MTggSDYwMCBWNTMyIiBmaWxsPSJub25lIiBzdHJva2U9IiM2Njc5OGEiIHN0cm9rZS13aWR0aD0iMiIgbWFya2VyLWVuZD0idXJsKCNhcnIpIi8+PHBhdGggZD0iTTczMCA1MDEgVjUxOCBINjAwIFY1MzIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzY2Nzk4YSIgc3Ryb2tlLXdpZHRoPSIyIiBtYXJrZXItZW5kPSJ1cmwoI2FycikiLz48cGF0aCBkPSJNOTkwIDUwMSBWNTE4IEg2MDAgVjUzMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNjY3OThhIiBzdHJva2Utd2lkdGg9IjIiIG1hcmtlci1lbmQ9InVybCgjYXJyKSIvPjxyZWN0IHg9IjIxMCIgeT0iNTMyIiB3aWR0aD0iNzgwIiBoZWlnaHQ9IjY1IiByeD0iOSIgZmlsbD0iI2RiZTRlZCIgc3Ryb2tlPSIjNzM4OTliIiBzdHJva2Utd2lkdGg9IjIiLz48dGV4dCB4PSI2MDAuMCIgeT0iNTU5LjUiIGZvbnQtc2l6ZT0iMTgiIGZvbnQtd2VpZ2h0PSI3MDAiPkRpcmVjdGlvbmFsIGVsYXN0aWMgZGVtYW5kIGFuZCBlZmZlY3RpdmUgZnJpY3Rpb248L3RleHQ+PHRleHQgeD0iNjAwLjAiIHk9IjU4MS41IiBmb250LXNpemU9IjE1IiBmb250LXdlaWdodD0iNDAwIj5Mb2FkIHNlbnNpdGl2aXR5OyBjb21wYXJlIGVmZmVjdGl2ZSBzdGF0aWMgYW5kIHNsaWRpbmcgY29lZmZpY2llbnRzIGFmdGVyIGFjdGl2ZSBzY2FsaW5nPC90ZXh0PjxwYXRoIGQ9Ik02MDAgNTk3IFY2MTYiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzY2Nzk4YSIgc3Ryb2tlLXdpZHRoPSIyIiBtYXJrZXItZW5kPSJ1cmwoI2FycikiLz48cmVjdCB4PSIyMTAiIHk9IjYxNiIgd2lkdGg9Ijc4MCIgaGVpZ2h0PSI2NSIgcng9IjkiIGZpbGw9IiNkOWYyZTgiIHN0cm9rZT0iIzM4ODg2ZiIgc3Ryb2tlLXdpZHRoPSIyIi8+PHRleHQgeD0iNjAwLjAiIHk9IjY0My41IiBmb250LXNpemU9IjE4IiBmb250LXdlaWdodD0iNzAwIj5Db21tb24gbG9jYWwgYnJ1c2ggY2FsY3VsYXRpb248L3RleHQ+PHRleHQgeD0iNjAwLjAiIHk9IjY2NS41IiBmb250LXNpemU9IjE1IiBmb250LXdlaWdodD0iNDAwIj5QcmVzc3VyZSBtaWRwb2ludCB3ZWlnaHRzIOKGkiBzdGlja2luZyBvciBhbmlzb3Ryb3BpYyBzbGlkaW5nIOKGkiBzdW0gZm9yY2VzPC90ZXh0PjxwYXRoIGQ9Ik02MDAgNjgxIFY3MDAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzY2Nzk4YSIgc3Ryb2tlLXdpZHRoPSIyIiBtYXJrZXItZW5kPSJ1cmwoI2FycikiLz48cmVjdCB4PSIyMTAiIHk9IjcwMCIgd2lkdGg9Ijc4MCIgaGVpZ2h0PSI2NSIgcng9IjkiIGZpbGw9IiNkYmU0ZWQiIHN0cm9rZT0iIzczODk5YiIgc3Ryb2tlLXdpZHRoPSIyIi8+PHRleHQgeD0iNjAwLjAiIHk9IjcyNy41IiBmb250LXNpemU9IjE4IiBmb250LXdlaWdodD0iNzAwIj5TZWNvbmRhcnkgY29udHJpYnV0aW9uczwvdGV4dD48dGV4dCB4PSI2MDAuMCIgeT0iNzQ5LjUiIGZvbnQtc2l6ZT0iMTUiIGZvbnQtd2VpZ2h0PSI0MDAiPlZpc2Nvc2l0eTsgcm9sbGluZyBiYXNlIC8gU2EgLyBtYXNzOyBtb21lbnRzOyBmcmljdGlvbiBoZWF0IGFuZCBleGNoYW5nZTwvdGV4dD48cGF0aCBkPSJNNjAwIDc2NSBWNzg0IiBmaWxsPSJub25lIiBzdHJva2U9IiM2Njc5OGEiIHN0cm9rZS13aWR0aD0iMiIgbWFya2VyLWVuZD0idXJsKCNhcnIpIi8+PHJlY3QgeD0iMjEwIiB5PSI3ODQiIHdpZHRoPSI3ODAiIGhlaWdodD0iNjQiIHJ4PSI5IiBmaWxsPSIjZDlmMmU4IiBzdHJva2U9IiMzODg4NmYiIHN0cm9rZS13aWR0aD0iMiIvPjx0ZXh0IHg9IjYwMC4wIiB5PSI4MTEuMCIgZm9udC1zaXplPSIxOCIgZm9udC13ZWlnaHQ9IjcwMCI+T3V0cHV0czogZm9yY2VzLCBtb21lbnRzLCB0ZW1wZXJhdHVyZXM8L3RleHQ+PHRleHQgeD0iNjAwLjAiIHk9IjgzMy4wIiBmb250LXNpemU9IjE1IiBmb250LXdlaWdodD0iNDAwIj5Db25jZXB0dWFsIGRlcGVuZGVuY3kgZmxvdzsgZXhhY3QgZW5naW5lIGV4ZWN1dGlvbiBvcmRlciBub3QgZXN0YWJsaXNoZWQ8L3RleHQ+PC9nPjwvc3ZnPg=="/>
 <figcaption aria-hidden="true">Model flow</figcaption>
 </figure>
 <table style="width:100%;">
@@ -64,8 +62,8 @@ interpreted algebraically; valid input −10 to +10, Optimal Slipangle
 <th>Parameter / group</th>
 <th>A: TSF + LDS</th>
 <th>B: TSF + TSS</th>
-<th>C: DSF + LDS</th>
-<th>D: DSF + TSS</th>
+<th>C: DSSF + LDS</th>
+<th>D: DSSF + TSS</th>
 <th>Condition / evidence / limitation</th>
 </tr>
 </thead>
@@ -74,8 +72,8 @@ interpreted algebraically; valid input −10 to +10, Optimal Slipangle
 <td>Friction Curve Static — Peak Grip</td>
 <td>0: TSF</td>
 <td>0: TSF</td>
-<td>&gt;0: DSF</td>
-<td>&gt;0: DSF</td>
+<td>&gt;0: DSSF</td>
+<td>&gt;0: DSSF</td>
 <td>Primary friction selector; slide Peak alone does not activate.</td>
 </tr>
 <tr class="even">
@@ -85,7 +83,7 @@ interpreted algebraically; valid input −10 to +10, Optimal Slipangle
 <td>0: curve stiffness</td>
 <td>&gt;0: target stiffness</td>
 <td>Input range 0–30°. Both tread axes replaced when &gt;0 (4° target,
-independent friction/pressure/stiffness changes and combined DSF
+independent friction/pressure/stiffness changes and combined DSSF
 selection).</td>
 </tr>
 <tr class="odd">
@@ -157,7 +155,7 @@ assumed; reject nonpositive target.</td>
 <td>Active*</td>
 <td>Active*</td>
 <td>Reducing Twist or Bend individually from 1000000 to 10000 reduces
-lateral slope even with a 4° target. *DSF compliance not isolated; local
+lateral slope even with a 4° target. *DSSF compliance not isolated; local
 solver omits it.</td>
 </tr>
 <tr class="odd">
@@ -174,7 +172,7 @@ unresolved.</td>
 <td>Base μ per axis</td>
 <td>Base μ per axis</td>
 <td>Lateral curve baseline; lon base scaling</td>
-<td>Same as DSF</td>
+<td>Same as DSSF</td>
 <td>Independent Lat Static/Slide = 0.7/0.3 and Lon Static/Slide =
 1.6/0.9 sweeps. Cj from lateral base; μy=Cj Gy; μx=Cj μx,base Gx².</td>
 </tr>
@@ -193,7 +191,7 @@ an independent static curve.</td>
 <td>Bypassed</td>
 <td>Active</td>
 <td>Active</td>
-<td>Zero sliding peak is not an off switch in DSF mode.</td>
+<td>Zero sliding peak is not an off switch in DSSF mode.</td>
 </tr>
 <tr class="odd">
 <td>WLF Tg / Adhesion / Micro / Macro</td>
@@ -210,7 +208,7 @@ an independent static curve.</td>
 <td>Bypassed</td>
 <td>Bypassed</td>
 <td>Positive knots: log-quadratic; all 1 neutral. Zero knots: exact
-interior law unresolved; Cold/Peak/Max Grip = 0/1/0 at 74.99749°C gives
+interior law unresolved; Cold/Peak/Max grip = 0/1/0 at 74.99749 °C gives
 ≈1 near the peak.</td>
 </tr>
 <tr class="odd">
@@ -219,7 +217,7 @@ interior law unresolved; Cold/Peak/Max Grip = 0/1/0 at 74.99749°C gives
 <td>Active: sliding*</td>
 <td>Bypassed</td>
 <td>Bypassed</td>
-<td>Speed Sensitivity = 0.02 in DSF favors bypass (93.9% versus 43.5%
+<td>Speed Sensitivity = 0.02 in DSSF favors bypass (93.9% versus 43.5%
 within 0.01 μ). *TSF target interaction not isolated; same branch
 assumed.</td>
 </tr>
@@ -283,7 +281,7 @@ reconstruction. Deprioritized.</td>
 <td>Active</td>
 <td>Active</td>
 <td>With air/inner transfer zero, changing Thermal Friction Constant
-from 0.025 to 0.05 supports DSF μ in the same heating law; 0
+from 0.025 to 0.05 supports DSSF μ in the same heating law; 0
 neutral.</td>
 </tr>
 <tr class="odd">
@@ -292,7 +290,7 @@ neutral.</td>
 <td>Active</td>
 <td>Active*</td>
 <td>Active*</td>
-<td>Width-scaled thermal exchange; 0 neutral. DSF interaction not
+<td>Width-scaled thermal exchange; 0 neutral. DSSF interaction not
 isolated.</td>
 </tr>
 <tr class="even">
@@ -336,26 +334,25 @@ positive Static Curve Peak Grip and a 4° target can operate
 simultaneously.</li>
 <li><strong>Direct slip-speed law:</strong> Independent changes to Lat
 Static/Slide (0.7/0.3), Lon Static/Slide (1.6/0.9), and load-sensitivity
-powers (zero) support the directional scaling. Changing only Static
-Peak/At Vel/H/N to 1.4/12/2/1.5 while keeping the sliding curve
+powers (zero) support the directional scaling. Changing only Static Peak Grip/At Vel/H/N to 1.4/12/2/1.5 while keeping the sliding curve
 unchanged supports the independent static law. Speed Sensitivity 0.02
 favors bypass: 93.9% versus 43.5% within 0.01 combined friction error.
 Viscous Force 0.02 and Max Viscous Force 0.25 favor the additive term:
 98.0% versus 30.5% within 0.01.</li>
 <li><strong>Heat and rolling moment:</strong> With air and inner
 transfer zero, Thermal Friction Constant 0.025 versus 0.05 supports
-using DSF effective sliding coefficients in the common heating law. With
+using DSSF effective sliding coefficients in the common heating law. With
 Base and Sa zero, 18 kg and 72 kg tires support the mass/angular-speed
 coefficient to within 0.03%.</li>
 <li><strong>Zero grip knots:</strong> With static/slide friction 1/0.1,
-Cold/Peak/Max Grip 0/1/0, Operating Temperature 75°C, Thermal Friction
+Cold/Peak/Max Grip 0/1/0, Operating Temperature 75 °C, Thermal Friction
 Constant 0, air transfer 2 and inner transfer 0, all tires stabilize at
-74.99749°C. The near-peak static release is consistent with 1, not 0.
+74.99749 °C. The near-peak static release is consistent with 1, not 0.
 The exact zero-knot interior law remains unresolved. The workbook’s
 positive interpolation floor (default 1e−12) is illustrative, not a
 measured game constant.</li>
 </ul>
-<p>All measurements are in-game telemetry comparisons; the equations are
+<p>All measurements are telemetry comparisons; the equations are
 reconstructions rather than disassembled engine code.</p>
 </main></body>
 </html>

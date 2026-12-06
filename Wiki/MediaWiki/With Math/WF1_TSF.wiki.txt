@@ -1,0 +1,33 @@
+'''Temperature Shifter Friction (TSF)'''
+
+Companion articles: [[WF1 Brush Tire Model]] · [[Vehicle Physics Tire Dynamics Profiles (.vpdp)]] · [[WF1 Parameter Activation Matrix]] · [[Temperature Shifter Friction (TSF)]] · [[Direct Slip Speed Friction (DSSF)]] · [[Load Dependent Stiffness Curves (LDS)]] · [[Target Slip Stiffness (TSS)]] · [[Model A]] · [[Model B]] · [[Model C]] · [[Model D]]
+
+__TOC__
+
+== Activation ==
+
+<code>Static Friction Curve Peak Grip = 0</code> selects TSF; Slide Peak Grip alone does not select DSSF. TSF is used in Models A and B.
+
+== Sliding and static laws ==
+
+The sliding coefficient combines WLF, directional load sensitivity and Speed Sensitivity. Static temperature grip multiplies the full static coefficient; WLF does not multiply static friction. Compare the effective coefficients after scaling.
+
+<pre>vₛ = sqrt(vₓ² + vᵧ²)
+ln(aT) = C1 × (Ts − Tg − X)/(C2 + Ts − Tg)
+z = log10(vₛ) + log10(aT)
+G_WLF = g_adhesion + g_micro + g_macro
+μd,j,eff = μd,j × G_WLF × G_load,j / (1 + S × vₛ)
+μs,j,eff = μs,j × G_T × G_load,j
+μrelease,j = max(μd,j,eff, μs,j,eff)</pre>
+
+== Parameters ==
+
+Glass Transition Temperature; Sliding Adhesion/Micro/Macro Points and Grip; Static Friction Temperatures and Grip; Lat/Lon Friction; Lat/Lon Load Sensitivity; Speed Sensitivity. The WLF and static temperature paths can be neutralized separately. Positive grip knots use the log-quadratic temperature law; the exact zero-interior law is unresolved.
+
+[[File:WF1_TSF_Temperature_Parameter_Sweeps.png|thumb|center|900px|Illustrative TSF configuration: <code>Friction Curve Static Peak Grip = 0</code>. WLF example uses <code>T = 25 °C</code>; <code>C1 = −8.86</code>; <code>C2 = 51.5 K</code>; <code>X = 50 K</code>. One raised-cosine component: <code>Log10atv points = −3/−0.4/2</code>; <code>Grip = 0.3/1.3/0.5</code>; the other two components each have <code>Grip = 0/0/0</code>. <code>Static temperature knots = 25/75/100 °C</code>; reference <code>Cold/Peak/Max grip = 0.25/1/0.75</code>. Peak grip sweep: <code>0.25/0.5/0.75</code>, <code>0.25/1/0.75</code> and <code>0.25/2/0.75</code>; Cold and Max remain fixed. Friction comparison at <code>T = 50 °C</code> with neutral WLF for the static case; slip speed = 20 × absolute slip ratio (m/s) for the WLF case. All unspecified baseline brush parameters fixed.]]
+
+[[File:WF1_Friction_Base_Parameters.png|thumb|center|900px|Pure longitudinal active local solver. Fz = 4000 N, R = 0.2875 m, vertical rate = 300000 N/m, 8 midpoint elements, kx = 10 MN/m², μs = 1, μd = 0.5, n = 2 and b = 0 except the varied field. Temperature, speed and load multipliers neutral. Bias uses −bκ, not a constant pressure shift.]]
+
+== Scope and limitations ==
+
+All curves and equations describe the reconstructed local brush solver. Telemetry was recorded by an independent program that reads game memory; it is not a built-in telemetry feed. Flexible carcass, camber coupling, relaxation and some thermal interactions remain separate research topics.

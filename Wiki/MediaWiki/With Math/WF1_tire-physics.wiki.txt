@@ -1,0 +1,470 @@
+Companion articles: [[Vehicle Physics Tire Dynamics Profiles (.vpdp)|Surface and tire dynamics profiles (.vpdp)]] · [[Vehicle Part Tires Front (.vtif)|Front tire properties (.vtif)]] · [[Vehicle Part Tires Rear (.vtir)|Rear tire properties (.vtir)]] · '''WF1 Brush Tire Model''' · [[WF1 Parameter Activation Matrix|Parameter activation matrix]]
+
+Model articles: [[Temperature Shifter Friction (TSF)]] · [[Direct Slip Speed Friction (DSSF)]] · [[Load Dependent Stiffness Curves (LDS)]] · [[Target Slip Stiffness (TSS)]] · [[Model A]] · [[Model B]] · [[Model C]] · [[Model D]]
+
+__TOC__
+
+<span id="how-the-three-wf1-files-work-together"></span>
+== How the three WF1 files work together ==
+
+Conceptual workflow, not confirmed engine execution order.
+
+# '''1. Tire definitions''' — The selected front .vtif or rear .vtir supplies geometry, vertical stiffness, thermal transfer, mass/inertia and tire/profile references. The files are axle-specific counterparts; do not assume front and rear values are identical.
+# '''2. Surface and profile selection''' — The active surface .vpdp supplies the matching dynamics profile, including carcass and tread stiffness, pressure, and friction parameters. The parameter activation matrix describes measured, candidate and unresolved branches, including ordinary brush versus Direct Slip Speed Friction curves.
+# '''3. Contact geometry and local forces''' — Vertical load and deflection establish the contact patch. Normal pressure, signed slip and carcass stiffness determine local bristle deformation and the transition between sticking and sliding. Sum the local forces and moments; the discrete integration and flexible-carcass coupling remain reconstructions.
+# '''4. Effective friction''' — The selected profile controls directional sliding friction, WLF temperature/velocity dependence, load sensitivity and the static-temperature contribution. Viscosity can contribute a signed capped lateral term. Direct Slip Speed Friction and optimal-slip branches may replace parts of the TSF model; not every interaction is established.
+# '''5. Outputs and feedback''' — Longitudinal and lateral forces, moments, slip power and thermal exchange feed the evolving wheel state. Thermal and relaxation equations are fitted or candidate models, not confirmed engine code.
+
+'''General vehicle dynamics · A companion to the Wreckfest tire-file references'''
+
+A tire is the connection between a vehicle and the road. It must support the vehicle’s weight, transmit drive and braking forces, and generate cornering force. These tasks share the same contact patch. A tire does not behave like a perfectly rigid wheel with a single constant coefficient of friction: it deforms, stores elastic energy, slides locally, heats up and responds to inputs over time. This article introduces those principles independently of any particular game’s implementation. The companion articles describe the experimentally reconstructed Wreckfest 1 (WF1) model.
+
+<span id="model-selection-and-parameter-activation"></span>
+== Model selection and parameter activation ==
+
+<span id="friction-model-terminology"></span>
+=== Friction model terminology ===
+
+'''Temperature Shifter Friction (TSF)''' uses the WLF-shifted slip-speed master curve for sliding friction, a separate tread-temperature multiplier for static friction, and Speed Sensitivity for sliding. '''Direct Slip Speed Friction (DSSF)''' uses independent static and sliding modified log-Gaussian curves of actual resultant slip speed; it bypasses WLF, static-temperature grip and Speed Sensitivity. Thermal heating and cooling remain active in both modes. These descriptive names are documentation terminology, not BagEdit field names.
+
+Independently, '''Load Dependent Stiffness Curves (LDS)''' use the imported Lat/Lon stiffness curves, and '''Target Slip Stiffness (TSS)''' replaces them when Optimal Slipangle is positive. Twist and Bend are not switched off. The combinations are A = TSF + LDS, B = TSF + TSS, C = DSSF + LDS, D = DSSF + TSS.
+
+The two selectors are independent. See [[Model A]], [[Model B]], [[Model C]] and [[Model D]]. Static Friction Curve Peak Grip chooses the friction law (0 = TSF, positive = DSSF). Optimal Slipangle chooses the tread stiffness law (0 = imported curves, positive = target). Four combinations share the same brush mechanism; positive Optimal Slipangle does not disable twist or bend. Asterisks indicate interactions not individually isolated. Negative Load Gain is interpreted algebraically; valid input −10 to +10, Optimal Slipangle 0–30°.
+
+[[File:WF1_Model_Flow.png|thumb|center|800px|Model flow]]
+{| class="wikitable"
+|-
+! Parameter / group
+! A: TSF + LDS
+! B: TSF + TSS
+! C: DSSF + LDS
+! D: DSSF + TSS
+! Condition / evidence / limitation
+|-
+| Friction Curve Static — Peak Grip
+| 0: TSF
+| 0: TSF
+| &gt;0: DSSF
+| &gt;0: DSSF
+| Primary friction selector; slide Peak alone does not activate.
+|-
+| Optimal Slipangle
+| 0: curve stiffness
+| &gt;0: target stiffness
+| 0: curve stiffness
+| &gt;0: target stiffness
+| Input range 0–30°. Both tread axes replaced when &gt;0 (4° target, independent friction/pressure/stiffness changes and combined DSSF selection).
+|-
+| Vertical spring / damper / tire geometry
+| Active
+| Active
+| Active
+| Active
+| Common contact patch, load and radial geometry; not separate friction models.
+|-
+| Effective Radius Nominal Load / B D E
+| No effect found
+| No effect found
+| No effect found
+| Unisolated
+| R_eff=R0−δ/3 in tested paths; historical candidate shown only.
+|-
+| Pressure Distribution Exponent
+| Active
+| Active
+| Active
+| Active
+| Pressure correction integrated once; initial target stiffness unchanged when exponent is changed to 1 or 4.
+|-
+| Pressure Distribution Bias
+| Active
+| Active
+| Unisolated
+| Unisolated
+| Signed slip-dependent bias; same local candidate used in all modes.
+|-
+| Stiffness Lon Curve / legacy Lon
+| Active
+| Replaced
+| Active
+| Replaced
+| Load-dependent input curve; local kx target is independent of base μ and n in tested range.
+|-
+| Stiffness Lat Curve / legacy Lat
+| Active
+| Replaced
+| Active
+| Replaced
+| Reducing lateral stiffness to 2000 has no effect on initial target stiffness.
+|-
+| Load Gain K
+| Bypassed
+| Signed gain
+| Bypassed
+| Signed gain
+| Input −10 to +10. αtarget=α0+K Fz/1000; signed extrapolation assumed; reject nonpositive target.
+|-
+| Twist / Bend Stiffness
+| Active
+| Active
+| Active*
+| Active*
+| Reducing Twist or Bend individually from 1000000 to 10000 reduces lateral slope even with a 4° target. *DSSF compliance not isolated; local solver omits it.
+|-
+| Stiffness Camber / Sensitivity curves
+| Active / unresolved
+| Unresolved interaction
+| Unresolved interaction
+| Unresolved interaction
+| Camber thrust supported; sensitivity and exact interaction unresolved.
+|-
+| Lat/Lon Friction (Static, Slide)
+| Base μ per axis
+| Base μ per axis
+| Lateral curve baseline; lon base scaling
+| Same as DSSF
+| Independent Lat Static/Slide = <code>0.7/0.3</code> and Lon Static/Slide = <code>1.6/0.9</code> sweeps. Cj from lateral base; μy=Cj Gy; μx=Cj μx,base Gx².
+|-
+| Friction Curve Static — At Vel / H / N
+| Bypassed
+| Bypassed
+| Active
+| Active
+| Changing only Static At Vel/H/N while holding Peak Grip fixed at <code>1.4</code> (resulting Static Peak Grip/At Vel/H/N = <code>1.4/12/2/1.5</code>) supports an independent static curve.
+|-
+| Friction Curve Slide — Peak Grip / At Vel / H / N
+| Bypassed
+| Bypassed
+| Active
+| Active
+| Zero sliding peak is not an off switch in DSSF mode.
+|-
+| WLF Tg / Adhesion / Micro / Macro
+| Active: sliding
+| Active: sliding
+| Bypassed
+| Bypassed
+| Neutral when component sum is 1. WLF not applied to static.
+|-
+| Static Friction Temperatures / Grip
+| Active: static
+| Active: static
+| Bypassed
+| Bypassed
+| Positive knots: log-quadratic; all 1 neutral. Zero knots: exact interior law unresolved; Cold/Peak/Max grip = <code>0/1/0</code> at 74.99749 °C gives ≈1 near the peak.
+|-
+| Speed Sensitivity
+| Active: sliding
+| Active: sliding*
+| Bypassed
+| Bypassed
+| <code>Speed Sensitivity = 0.02</code> in DSSF favors bypass (93.9% versus 43.5% within 0.01 μ). *TSF target interaction not isolated; same branch assumed.
+|-
+| Lat/Lon Load Sensitivity
+| Active: Gx, Gy
+| Active: Gx, Gy
+| Active: Gx², Gy
+| Active: Gx², Gy
+| Power 0 neutral; offset &gt;0. Confirmed with load powers set to 0, and separately varied directional base coefficients.
+|-
+| Additional static release
+| max(μs, μd)
+| max(μs, μd)
+| max(μs, μd)
+| max(μs, μd)
+| Compare effective coefficients after scaling; not a direct extra force.
+|-
+| Viscous Force / Max Viscous Force
+| Active
+| Active*
+| Active
+| Active*
+| Viscous Force 0.02 and Max Viscous Force 0.25 confirm the signed lateral additive cap. *Target combination not isolated.
+|-
+| Rolling Resistance Base / Sa
+| Active
+| Active
+| Active
+| Active*
+| Sa speed gate 8–12 m/s. Mass damping remains with Base=Sa=0.
+|-
+| Tire Mass / angular speed
+| Active
+| Active
+| Active
+| Active*
+| At tire masses 72 and 18 kg with configurable resistance terms zero: 0.0001 m g ω; coefficient matches within 0.03%.
+|-
+| Rolling Resistance Velsq / Induced Drag
+| Omitted
+| Omitted
+| Omitted
+| Omitted
+| No effect found in tested paths; assume disabled for current reconstruction. Deprioritized.
+|-
+| Thermal Friction Constant
+| Active
+| Active
+| Active
+| Active
+| With air/inner transfer zero, changing Thermal Friction Constant from 0.025 to 0.05 supports DSSF μ in the same heating law; 0 neutral.
+|-
+| Thermal Air / Inner Transfer (.vtif/.vtir)
+| Active
+| Active
+| Active*
+| Active*
+| Width-scaled thermal exchange; 0 neutral. DSSF interaction not isolated.
+|-
+| Operating Temperature
+| Air target
+| Air target
+| Air target
+| Air target
+| Air transfer must be nonzero; not ambient automatically.
+|-
+| Relaxation Lat / Lon / Elem
+| Candidate
+| Candidate
+| Unisolated
+| Unisolated
+| Directional first-order approximation; exact element law unresolved.
+|-
+| Slow Down / Friction Boost
+| Unresolved
+| Unresolved
+| Unresolved
+| Unresolved
+| Zero used for isolation; not confirmed switch.
+|}
+
+<span id="controlled-parameter-variations-and-observed-behavior"></span>
+=== Controlled parameter variations and observed behavior ===
+
+* '''Target stiffness:''' At Optimal Slipangle 4° and Load Gain 0, the initial normalized longitudinal slope is approximately 21.45 with static friction changed to 2, sliding friction to 1, or pressure exponent to 1 or 4. With Optimal Slipangle 0 and Load Gain 1, the target branch is bypassed. Lateral stiffness reduced to 2000 leaves the target response unchanged. Reducing Twist or Bend individually from 1000000 to 10000 lowers lateral slope from approximately 21.16 to 16.17 or 10.90. A positive Static Curve Peak Grip and a 4° target can operate simultaneously.
+* '''Direct slip-speed law:''' Independent changes to Lat Static/Slide (<code>0.7/0.3</code>), Lon Static/Slide (<code>1.6/0.9</code>), and load-sensitivity powers (zero) support the directional scaling. Changing only Static Peak Grip/At Vel/H/N to <code>1.4/12/2/1.5</code> while keeping the sliding curve unchanged supports the independent static law. Speed Sensitivity 0.02 favors bypass: 93.9% versus 43.5% within 0.01 combined friction error. Viscous Force 0.02 and Max Viscous Force 0.25 favor the additive term: 98.0% versus 30.5% within 0.01.
+* '''Heat and rolling moment:''' With air and inner transfer zero, Thermal Friction Constant 0.025 versus 0.05 supports using DSSF effective sliding coefficients in the common heating law. With Base and Sa zero, 18 kg and 72 kg tires support the mass/angular-speed coefficient to within 0.03%.
+* '''Zero grip knots:''' With static/slide friction <code>1/0.1</code>, Cold/Peak/Max grip = <code>0/1/0</code>, Operating Temperature 75 °C, Thermal Friction Constant 0, air transfer 2 and inner transfer 0, all tires stabilize at 74.99749 °C. The near-peak static release is consistent with 1, not 0. The exact zero-knot interior law remains unresolved. The workbook’s positive interpolation floor (default 1e−12) is illustrative, not a measured game constant.
+
+All measurements are telemetry comparisons; the equations are reconstructions rather than disassembled engine code.
+
+<span id="coordinate-system-and-terminology"></span>
+== Coordinate system and terminology ==
+
+The common vehicle-dynamics convention used for explanation here is longitudinal x (forward), lateral y (sideways), and vertical z (upward). Tire forces are expressed in the wheel/road coordinate system, not necessarily in the vehicle or world coordinate system. Software packages may label axes and moments differently; do not identify a raw telemetry channel solely by its name.
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning
+! Unit
+|-
+| <code>F_z</code>
+| Normal force, or vertical tire load
+| N
+|-
+| <code>F_x, F_y</code>
+| Longitudinal and lateral force
+| N
+|-
+| <code>κ</code>
+| Longitudinal slip ratio
+| dimensionless
+|-
+| <code>α</code>
+| Slip angle
+| rad or degrees (specify)
+|-
+| <code>γ</code>
+| Camber / inclination angle
+| rad or degrees
+|-
+| <code>ω</code>
+| Wheel angular velocity
+| rad/s
+|-
+| <code>V_x,V_y</code>
+| Ground-relative velocity in wheel coordinates
+| m/s
+|-
+| <code>R_0,R_l,R_e</code>
+| Unloaded, loaded and effective rolling radius
+| m
+|-
+| <code>C_Fz</code>
+| Vertical spring rate
+| N/m
+|-
+| <code>L = 2 × a</code>
+| Full contact length (a is half-length)
+| m
+|-
+| <code>W</code>
+| Tire width
+| m
+|-
+| <code>μ</code>
+| Friction coefficient
+| dimensionless
+|-
+| <code>δ_z</code>
+| Vertical / radial deflection
+| m
+|-
+| <code>v_x,v_y</code>
+| Longitudinal and lateral sliding velocities
+| m/s
+|-
+| <code>F_(x,max),F_(y,max)</code>
+| Pure-axis force limits
+| N
+|-
+| <code>M_z</code>
+| Aligning moment under the stated convention
+| N·m
+|-
+| <code>t_p</code>
+| Pneumatic trail
+| m
+|-
+| <code>s,s_0</code>
+| Current and target dynamic slip (ratio or angle)
+| same units
+|-
+| <code>L_r</code>
+| Relaxation length
+| m
+|-
+| <code>V</code>
+| Travel speed
+| m/s
+|}
+
+In these equations × means multiplication; subscripts identify quantities or directions, not additional factors. A dot above a variable or a derivative such as ds/dt indicates a rate of change with time. Absolute value bars indicate magnitude; max denotes a maximum, and trigonometric functions use radians unless stated otherwise. The quantities here describe general tire physics, not necessarily editable game parameters. The companion WF1 references map the relevant equations to BagEdit fields.
+
+<span id="tire-deflection-and-the-contact-patch"></span>
+== Tire deflection and the contact patch ==
+
+A loaded tire compresses vertically, so its axle is closer to the road than it would be when unloaded. For a simple linear spring under stationary load, neglecting damping and deflection stops,
+
+<math display="block">\delta_z \approx \frac{F_z}{C_{Fz}}, \qquad R_l=R_0-\delta_z.</math>
+
+A geometric circular wheel flattened at the road gives a contact chord of length
+
+<math display="block">L_{\mathrm{chord}}=2\times\sqrt{R_0^2-R_l^2}=2\times\sqrt{2\times R_0\times\delta_z-\delta_z^2}.</math>
+
+Here <code>L_chord</code> is the geometric contact chord in metres, <code>R_0</code> is unloaded radius, <code>R_l</code> is loaded radius and <code>δ_z</code> is radial deflection. <code>F_z</code> is the normal load and <code>C_Fz</code> is the vertical spring rate.
+
+For small deflections this is approximately <code>2 × sqrt(2 × R_0 × δ_z)</code>. Actual tire footprints depend on construction, inflation pressure, camber and road shape, and need not be circular chords or rectangular. A one-dimensional brush model often integrates force per unit length over a simplified footprint. Use a measured contact length when one is available.
+
+[[File:WF1_radius_geometry.png|thumb|center|800px|Schematic of unloaded, loaded and effective rolling radii. The road intersects the unloaded circle at the contact length; deflection is exaggerated.]]
+<span id="effective-rolling-radius"></span>
+=== Effective rolling radius ===
+
+The effective rolling radius describes the relationship between angular motion and distance travelled. In approximately free rolling, <code>R_e ≈ V_x/ω</code>. It is generally distinct from the geometric loaded radius. The wheel’s kinematic circumferential speed is <code>ω × R_e</code>; it is not necessarily <code>ω × R_l</code>. An increase in rolling radius increases the distance per revolution. A real tire’s rolling radius can depend on load, construction, pressure and speed. There is no universal one-third law for real tires.
+
+<span id="slip-ratio-and-slip-angle"></span>
+== Slip ratio and slip angle ==
+
+<span id="longitudinal-slip"></span>
+=== Longitudinal slip ===
+
+Driving torque tends to make the wheel rotate faster than free rolling, while braking torque tends to make it rotate more slowly. With a forward-positive convention, a commonly used slip velocity is
+
+<math display="block">v_x=\omega\times R_e-V_x.</math>
+
+Here <code>v_x</code> is longitudinal sliding velocity (m/s); ω is wheel angular velocity (rad/s), <code>R_e</code> is effective rolling radius (m), and <code>V_x</code> is forward ground speed (m/s).
+
+One possible slip-ratio definition at positive ground speed is <code>κ = v_x/V_x</code>. Other models normalize by the larger of ground speed and wheel speed, or use relaxation and low-speed regularization. A value of 0.1 represents 10% under the stated definition, not an angle. A stopped locked wheel at positive ground speed has <code>κ = -1</code> in the ground-speed normalization. At standstill, the raw ratio can become undefined; numerical solvers use special handling. Consult the specific model before comparing slip-ratio curves.
+
+<span id="lateral-slip"></span>
+=== Lateral slip ===
+
+The slip angle is the angle between the wheel heading and its travel direction. A typical kinematic definition is <code>α = atan2(V_y,V_x)</code>; signs differ between conventions. Here atan2 is the two-argument arctangent, returning the direction of the vector with forward component Vx and lateral component Vy. At steady positive <code>V_x</code>, the lateral sliding velocity associated with that angle is <code>V_y = V_x × tan(α)</code>. Two tires at the same slip angle but different driving speeds therefore have different lateral sliding velocities. This distinction matters for rate-dependent friction, temperature and viscosity.
+
+<span id="why-a-tire-needs-slip-to-produce-force"></span>
+== Why a tire needs slip to produce force ==
+
+A rolling tire is not a sliding rigid block. Its tread is elastic. As an element enters the contact patch, it initially adheres to the road. The wheel moves relative to its adhered end and the element deforms. This creates a shear force. If that force reaches a local friction limit, the element slides instead of continuing to store increasing elastic energy.
+
+[[File:WF1_brush_contact.png|thumb|center|800px|Schematic brush contact with sticking elements near the leading edge and sliding elements near the trailing edge. This is a conceptual illustration, not a photograph or a rendering of game internals.]]
+[[File:WF1_Active_Bristle_View.png|thumb|center|900px|Calculated preview of the new active Bristle Views worksheet at the supplied default operating point: five sliding elements and three sticking elements. Bristle height is schematic and deflection is magnified six times. The tip displacement is derived from the local longitudinal force; lateral force affects release.]]
+In the simplest brush model the elements are ideal springs. The resulting total force is the integral (or discrete sum) of the local shear forces. At low slip nearly all elements stick, producing an approximately linear force response. At higher slip the sliding region expands. A tire can generate a force while most of its tread is still adhering locally.
+
+If a model has a higher static coefficient than sliding coefficient, a local element can transmit more force immediately before release than after release. The whole tire can have a peak followed by a reduction toward the fully sliding force. The configured static coefficient is not automatically the peak of the complete tire: different contact elements release at different slips. Even in ideal brush models, the pressure shape and stiffness change the peak and its location.
+
+[[File:WF1_longitudinal_friction.png|thumb|center|800px|Calculated WF1-style eight-element illustration with a constant sliding coefficient of 0.5 and different static coefficients. The steps show discrete release, not measured curves for real tires.]]
+<span id="stiffness-is-not-friction"></span>
+=== Stiffness is not friction ===
+
+The slope at the origin of a longitudinal force-versus-slip curve is longitudinal slip stiffness; the slope of a lateral force-versus-angle curve is cornering stiffness (N/rad). Neither is simply a friction coefficient. With a larger elastic stiffness or a longer contact length, the tread can reach its local release limit at a smaller imposed slip. Vertical stiffness changes contact geometry, while tread and carcass stiffness change shear displacement. Twist and bend compliance allow the carcass to change shape and alter the local deformation across the contact patch. Exact equations depend on the chosen tire model.
+
+<span id="contact-pressure-and-load-sensitivity"></span>
+== Contact pressure and load sensitivity ==
+
+The normal pressure distribution determines the local limit on shear force. A simple brush model may assume pressure rises from zero at the edges to a maximum around the middle. Integrating the line load over the footprint should recover the total normal force in a continuous model. Discrete approximations can have small quadrature errors.
+
+Load sensitivity refers to a change in effective friction coefficient as normal load changes. Real tire lateral force usually increases with normal load but less than proportionally over a typical operating range. Consequently, load transfer from one tire to another can reduce the sum of available grip, even if the total axle load is unchanged. For example, with <code>F_y ∝ F_z^0.8</code>, two equally loaded tires give more total force than the same load distributed very unevenly. This is one reason roll stiffness distribution, weight transfer and aerodynamic downforce matter for vehicle balance.
+
+<span id="combined-slip-and-the-friction-ellipse"></span>
+== Combined slip and the friction ellipse ==
+
+A tire that is already using much of its grip to brake has less capacity left to corner. A friction circle is a simple model for this shared capacity. A friction ellipse allows different longitudinal and lateral limits:
+
+<math display="block">(F_x/F_{x,\max})^2+(F_y/F_{y,\max})^2\leq 1.</math>
+
+The denominators <code>F_(x,max)</code> and <code>F_(y,max)</code> are the pure longitudinal and lateral capacity limits (N) at the same operating conditions. The inequality is dimensionless.
+
+This is a useful conceptual constraint, not a guarantee of the exact shape of a real tire’s force envelope. Combined-slip behavior also depends on the force-generation process, temperature, load, and the difference between sticking and sliding. A local ellipse in a brush model determines the release of each contact element; it is not equivalent to clipping the final whole-tire force to an ellipse.
+
+[[File:Tire_combined_capacity.png|thumb|center|800px|Illustrative global capacity ellipse showing pure braking, pure cornering and simultaneous braking and cornering. Not an exact measured tire force map.]]
+<span id="camber-and-tire-moments"></span>
+== Camber and tire moments ==
+
+Camber is the tilt of the wheel relative to the road normal. A pneumatic tire can generate lateral force from camber even at zero slip angle; this is camber thrust. Camber also changes the footprint shape and local pressures in real tires. Camber thrust and cornering stiffness are distinct, and changing a camber-dependent grip curve is not necessarily equivalent to changing camber thrust.
+
+The forces distributed across the contact patch generate moments about the chosen reference point. In a simple one-dimensional model, the self-aligning moment is the integral of the lateral line force times its longitudinal lever arm. The pneumatic trail is the effective distance from the reference point to the lateral force’s line of action; in a commonly used convention <code>t_p = -M_z/F_y</code>. It is undefined when lateral force is zero. As sliding spreads, the force distribution may move and the aligning moment may decline even before lateral force reaches its maximum. The steering system also has mechanical trail, steering-axis geometry and other moment contributions. Rolling resistance is a separate energy-loss mechanism, often represented by a resisting moment or equivalent longitudinal force.
+
+<span id="temperature-rubber-friction-and-wlf"></span>
+== Temperature, rubber friction and WLF ==
+
+Real rubber is viscoelastic: its deformation depends on time scale and temperature. Rubber-road friction can include adhesive interactions at the interface, deformation losses as rubber encounters surface texture, and other contributions. A sliding speed and temperature that are favorable on one compound or surface are not universally optimal. Temperature-dependent master curves use the principle of time-temperature superposition to translate a reference curve along a logarithmic time or frequency axis. The Williams–Landel–Ferry (WLF) shift factor is a common empirical representation. It is not a universal tire-force law, and the game-specific WLF implementation is described separately.
+
+In a model with separate static and sliding coefficients, a temperature multiplier can change the local threshold for release without directly changing the sliding plateau. The whole-tire peak is then an emergent property of contact geometry, elastic deformation and the distribution of adhering and sliding elements. A useful way to investigate an unknown temperature curve is to hold the tread near a fixed temperature and sweep through partial slip; fully sliding force alone cannot identify a static release threshold. The reconstructed WF1 log-quadratic static-grip law is a game-specific example, not a universal rubber law.
+
+Frictional dissipation, repeated flexing and other losses heat a real tire. Heat also flows between tread, carcass, air, road and wheel. Surface temperature can change faster than inner temperature. Physical thermal models must account for heat capacity and transfer area. A game’s fitted thermal constants may not have a direct physical interpretation. In particular, do not assume that WF1 computes heat as actual force times slip velocity just because a physical energy model could be written that way.
+
+<span id="velocity-dependent-friction-and-target-stiffness"></span>
+== Velocity-dependent friction and target stiffness ==
+
+A rubber friction curve can vary substantially with sliding speed, even when travel speed is fixed. Sliding speed is the relative speed at the contact, not simply the speed of the vehicle. A logarithmic Gaussian can represent a broad peak or dip, while a monotonic reciprocal law can represent loss of grip as relative velocity rises. Neither form is universally applicable to real tires. In WF1 the ordinary Speed Sensitivity law and a separate direct slip-speed curve have been reconstructed from force measurements; see the dynamics-profile reference for their equations and parameter meanings.
+
+[[File:WF1_alternative_friction_curves.png|thumb|center|800px|Illustration of the WF1 direct slip-speed-dependent friction law. The parameter-labelled curves and inferred measurements belong to a game-specific model, not a universal real-tire law.]]
+Initial normalized stiffness determines how quickly tire force builds at small slip. It is not necessarily the same quantity as peak slip angle. A model may parameterize a target angle and calculate stiffness from it, or use explicit stiffness curves, with force saturation and carcass deformation determining the resulting peak. Load, camber and temperature can change the observed peak. In WF1, Optimal Slipangle and Load Gain K provide a reconstructed example of a load-adjusted target-stiffness path.
+
+Rolling resistance can include losses associated with tire deformation and cornering. It is important to distinguish a force, a dimensionless force coefficient, and a resisting moment divided by vertical load (a length). For a moment-arm representation, <code>M_rr = F_z × c_rr</code>, where <code>M_rr</code> is the resisting moment in N·m, <code>F_z</code> is load in N and <code>c_rr</code> is the effective moment arm in m. The WF1 rolling-resistance law is simulator-specific; it includes a speed gate for the slip-angle contribution, and an observed mass/angular-velocity contribution. These are not proposed as general physical constants for rubber tires.
+
+<span id="transient-response-and-relaxation"></span>
+== Transient response and relaxation ==
+
+A tire does not always develop its steady-state force instantly after a steering or braking change. One common approximation models the dynamic slip <code>s</code> approaching a target <code>s_0</code> as the tire rolls:
+
+<math display="block">\frac{ds}{dt}=\frac{|V|}{L_r}\times(s_0-s).</math>
+
+Here <code>s</code> is the relaxed slip, <code>s_0</code> is its target value (both ratios or both angles), <code>t</code> is time in seconds, <code>V</code> is travel speed in m/s, and <code>L_r</code> is a relaxation length in metres. In the step-response expression e is Euler’s number (approximately 2.71828), not an elastic force. At constant speed the response to a step is exponential and reaches <code>1 − e^(-1) ≈ 63.2%</code> after travelling one relaxation length. The time constant is <code>L_r/&#124;V&#124;</code>. Near zero speed, this simple formulation may need additional treatment. Relaxation describes transient behavior; it need not change the steady-state friction curve.
+
+[[File:WF1_relaxation_candidate.png|thumb|center|800px|First-order step response at 10 m/s for three candidate relaxation lengths. Illustrative general model; WF1 integration is not yet identified.]]
+<span id="using-tire-models-and-measurements"></span>
+== Using tire models and measurements ==
+
+An analytical brush model is useful for understanding local deformation, force buildup and moments. Empirical models such as the Magic Formula fit measured force characteristics without requiring the same local mechanical description. More elaborate models include flexible carcass, two-dimensional footprints, thermal dynamics and nonlinear material properties. The choice depends on the intended use and available measurements.
+
+When studying a tire model, separate pure longitudinal tests, pure lateral tests, combined-slip tests, thermal sweeps and transient response tests. Record signed forces, load, slip, sliding velocity, wheel speed and temperature. Change one parameter at a time when identifying a mechanism. A parameter’s name is not proof of how a simulator implements it.
+
+<span id="further-reading"></span>
+== Further reading ==
+
+* [https://www.tandfonline.com/doi/full/<code>10.1080/00423114.2021</code>.1893766 Enhancing brush tyre model accuracy through friction measurements] — local brush-model force and friction treatment.
+* [https://www.tandfonline.com/doi/full/<code>10.1080/00423114.2023</code>.2228942 Transient tyre models with a flexible carcass] — transient brush-model and carcass formulation.
+* [https://pmc.ncbi.nlm.nih.gov/articles/PMC12915245/ A comprehensive review on rubber wear modeling with focus on tire applications] — rubber friction and time-temperature superposition background.
+* Companion articles: **Vehicle Physics Tire Dynamics Profiles (''.vpdp)''' and '''Vehicle Part Tires Front / Rear (''.vtif / *.vtir)**. Those articles distinguish WF1 telemetry findings from general theory.

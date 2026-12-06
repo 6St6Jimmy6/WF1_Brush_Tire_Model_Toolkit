@@ -1,0 +1,234 @@
+Companion articles: [[WF1 Brush Tire Model|WF1 Brush Tire Model]] · [[Vehicle Physics Tire Dynamics Profiles (.vpdp)|Vehicle Physics Tire Dynamics Profiles (.vpdp)]] · [[Vehicle Part Tires Front (.vtif)|Vehicle Part Tires Front (.vtif)]] · [[Vehicle Part Tires Rear (.vtir)|Vehicle Part Tires Rear (.vtir)]]
+
+Model articles: [[Temperature Shifter Friction (TSF)]] · [[Direct Slip Speed Friction (DSSF)]] · [[Load Dependent Stiffness Curves (LDS)]] · [[Target Slip Stiffness (TSS)]] · [[Model A]] · [[Model B]] · [[Model C]] · [[Model D]]
+
+__TOC__
+
+<span id="model-selection-and-parameter-activation"></span>
+== Model selection and parameter activation ==
+
+<span id="friction-model-terminology"></span>
+=== Friction model terminology ===
+
+'''Temperature Shifter Friction (TSF)''' uses the WLF-shifted slip-speed master curve for sliding friction, a separate tread-temperature multiplier for static friction, and Speed Sensitivity for sliding. '''Direct Slip Speed Friction (DSSF)''' uses independent static and sliding modified log-Gaussian curves of actual resultant slip speed; it bypasses WLF, static-temperature grip and Speed Sensitivity. Thermal heating and cooling remain active in both modes. These descriptive names are documentation terminology, not BagEdit field names.
+
+Independently, '''Load Dependent Stiffness Curves (LDS)''' use the imported Lat/Lon stiffness curves, and '''Target Slip Stiffness (TSS)''' replaces them when Optimal Slipangle is positive. Twist and Bend are not switched off. The combinations are A = TSF + LDS, B = TSF + TSS, C = DSSF + LDS, D = DSSF + TSS.
+
+The two selectors are independent. Static Friction Curve Peak Grip chooses the friction law (0 = TSF, positive = DSSF). Optimal Slipangle chooses the tread stiffness law (0 = imported curves, positive = target). Four combinations share the same brush mechanism; positive Optimal Slipangle does not disable twist or bend. Asterisks indicate interactions not individually isolated. Negative Load Gain is interpreted algebraically; valid input −10 to +10, Optimal Slipangle 0–30°.
+
+[[File:WF1_Model_Flow.png|thumb|center|800px|Model flow]]
+{| class="wikitable"
+|-
+! Parameter / group
+! A: TSF + LDS
+! B: TSF + TSS
+! C: DSSF + LDS
+! D: DSSF + TSS
+! Condition / evidence / limitation
+|-
+| Friction Curve Static — Peak Grip
+| 0: TSF
+| 0: TSF
+| &gt;0: DSSF
+| &gt;0: DSSF
+| Primary friction selector; slide Peak alone does not activate.
+|-
+| Optimal Slipangle
+| 0: curve stiffness
+| &gt;0: target stiffness
+| 0: curve stiffness
+| &gt;0: target stiffness
+| Input range 0–30°. Both tread axes replaced when &gt;0 (4° target, independent friction/pressure/stiffness changes and combined DSSF selection).
+|-
+| Vertical spring / damper / tire geometry
+| Active
+| Active
+| Active
+| Active
+| Common contact patch, load and radial geometry; not separate friction models.
+|-
+| Effective Radius Nominal Load / B D E
+| No effect found
+| No effect found
+| No effect found
+| Unisolated
+| R_eff=R0−δ/3 in tested paths; historical candidate shown only.
+|-
+| Pressure Distribution Exponent
+| Active
+| Active
+| Active
+| Active
+| Pressure correction integrated once; initial target stiffness unchanged when exponent is changed to 1 or 4.
+|-
+| Pressure Distribution Bias
+| Active
+| Active
+| Unisolated
+| Unisolated
+| Signed slip-dependent bias; same local candidate used in all modes.
+|-
+| Stiffness Lon Curve / legacy Lon
+| Active
+| Replaced
+| Active
+| Replaced
+| Load-dependent input curve; local kx target is independent of base μ and n in tested range.
+|-
+| Stiffness Lat Curve / legacy Lat
+| Active
+| Replaced
+| Active
+| Replaced
+| Reducing lateral stiffness to 2000 has no effect on initial target stiffness.
+|-
+| Load Gain K
+| Bypassed
+| Signed gain
+| Bypassed
+| Signed gain
+| Input −10 to +10. αtarget=α0+K Fz/1000; signed extrapolation assumed; reject nonpositive target.
+|-
+| Twist / Bend Stiffness
+| Active
+| Active
+| Active*
+| Active*
+| Reducing Twist or Bend individually from 1000000 to 10000 reduces lateral slope even with a 4° target. *DSSF compliance not isolated; local solver omits it.
+|-
+| Stiffness Camber / Sensitivity curves
+| Active / unresolved
+| Unresolved interaction
+| Unresolved interaction
+| Unresolved interaction
+| Camber thrust supported; sensitivity and exact interaction unresolved.
+|-
+| Lat/Lon Friction (Static, Slide)
+| Base μ per axis
+| Base μ per axis
+| Lateral curve baseline; lon base scaling
+| Same as DSSF
+| Independent Lat Static/Slide = <code>0.7/0.3</code> and Lon Static/Slide = <code>1.6/0.9</code> sweeps. Cj from lateral base; μy=Cj Gy; μx=Cj μx,base Gx².
+|-
+| Friction Curve Static — At Vel / H / N
+| Bypassed
+| Bypassed
+| Active
+| Active
+| Changing only Static At Vel/H/N while holding Peak Grip fixed at <code>1.4</code> (resulting Static Peak Grip/At Vel/H/N = <code>1.4/12/2/1.5</code>) supports an independent static curve.
+|-
+| Friction Curve Slide — Peak Grip / At Vel / H / N
+| Bypassed
+| Bypassed
+| Active
+| Active
+| Zero sliding peak is not an off switch in DSSF mode.
+|-
+| WLF Tg / Adhesion / Micro / Macro
+| Active: sliding
+| Active: sliding
+| Bypassed
+| Bypassed
+| Neutral when component sum is 1. WLF not applied to static.
+|-
+| Static Friction Temperatures / Grip
+| Active: static
+| Active: static
+| Bypassed
+| Bypassed
+| Positive knots: log-quadratic; all 1 neutral. Zero knots: exact interior law unresolved; Cold/Peak/Max grip = <code>0/1/0</code> at 74.99749 °C gives ≈1 near the peak.
+|-
+| Speed Sensitivity
+| Active: sliding
+| Active: sliding*
+| Bypassed
+| Bypassed
+| <code>Speed Sensitivity = 0.02</code> in DSSF favors bypass (93.9% versus 43.5% within 0.01 μ). *TSF target interaction not isolated; same branch assumed.
+|-
+| Lat/Lon Load Sensitivity
+| Active: Gx, Gy
+| Active: Gx, Gy
+| Active: Gx², Gy
+| Active: Gx², Gy
+| Power 0 neutral; offset &gt;0. Confirmed with load powers set to 0, and separately varied directional base coefficients.
+|-
+| Additional static release
+| max(μs, μd)
+| max(μs, μd)
+| max(μs, μd)
+| max(μs, μd)
+| Compare effective coefficients after scaling; not a direct extra force.
+|-
+| Viscous Force / Max Viscous Force
+| Active
+| Active*
+| Active
+| Active*
+| Viscous Force 0.02 and Max Viscous Force 0.25 confirm the signed lateral additive cap. *Target combination not isolated.
+|-
+| Rolling Resistance Base / Sa
+| Active
+| Active
+| Active
+| Active*
+| Sa speed gate 8–12 m/s. Mass damping remains with Base=Sa=0.
+|-
+| Tire Mass / angular speed
+| Active
+| Active
+| Active
+| Active*
+| At tire masses 72 and 18 kg with configurable resistance terms zero: 0.0001 m g ω; coefficient matches within 0.03%.
+|-
+| Rolling Resistance Velsq / Induced Drag
+| Omitted
+| Omitted
+| Omitted
+| Omitted
+| No effect found in tested paths; assume disabled for current reconstruction. Deprioritized.
+|-
+| Thermal Friction Constant
+| Active
+| Active
+| Active
+| Active
+| With air/inner transfer zero, changing Thermal Friction Constant from 0.025 to 0.05 supports DSSF μ in the same heating law; 0 neutral.
+|-
+| Thermal Air / Inner Transfer (.vtif/.vtir)
+| Active
+| Active
+| Active*
+| Active*
+| Width-scaled thermal exchange; 0 neutral. DSSF interaction not isolated.
+|-
+| Operating Temperature
+| Air target
+| Air target
+| Air target
+| Air target
+| Air transfer must be nonzero; not ambient automatically.
+|-
+| Relaxation Lat / Lon / Elem
+| Candidate
+| Candidate
+| Unisolated
+| Unisolated
+| Directional first-order approximation; exact element law unresolved.
+|-
+| Slow Down / Friction Boost
+| Unresolved
+| Unresolved
+| Unresolved
+| Unresolved
+| Zero used for isolation; not confirmed switch.
+|}
+
+<span id="controlled-parameter-variations-and-observed-behavior"></span>
+=== Controlled parameter variations and observed behavior ===
+
+* '''Target stiffness:''' At Optimal Slipangle 4° and Load Gain 0, the initial normalized longitudinal slope is approximately 21.45 with static friction changed to 2, sliding friction to 1, or pressure exponent to 1 or 4. With Optimal Slipangle 0 and Load Gain 1, the target branch is bypassed. Lateral stiffness reduced to 2000 leaves the target response unchanged. Reducing Twist or Bend individually from 1000000 to 10000 lowers lateral slope from approximately 21.16 to 16.17 or 10.90. A positive Static Curve Peak Grip and a 4° target can operate simultaneously.
+* '''Direct slip-speed law:''' Independent changes to Lat Static/Slide (<code>0.7/0.3</code>), Lon Static/Slide (<code>1.6/0.9</code>), and load-sensitivity powers (zero) support the directional scaling. Changing only Static Peak Grip/At Vel/H/N to <code>1.4/12/2/1.5</code> while keeping the sliding curve unchanged supports the independent static law. Speed Sensitivity 0.02 favors bypass: 93.9% versus 43.5% within 0.01 combined friction error. Viscous Force 0.02 and Max Viscous Force 0.25 favor the additive term: 98.0% versus 30.5% within 0.01.
+* '''Heat and rolling moment:''' With air and inner transfer zero, Thermal Friction Constant 0.025 versus 0.05 supports using DSSF effective sliding coefficients in the common heating law. With Base and Sa zero, 18 kg and 72 kg tires support the mass/angular-speed coefficient to within 0.03%.
+* '''Zero grip knots:''' With static/slide friction <code>1/0.1</code>, Cold/Peak/Max grip = <code>0/1/0</code>, Operating Temperature 75 °C, Thermal Friction Constant 0, air transfer 2 and inner transfer 0, all tires stabilize at 74.99749 °C. The near-peak static release is consistent with 1, not 0. The exact zero-knot interior law remains unresolved. The workbook’s positive interpolation floor (default 1e−12) is illustrative, not a measured game constant.
+
+All measurements are telemetry comparisons; the equations are reconstructions rather than disassembled engine code.

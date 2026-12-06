@@ -1,14 +1,14 @@
 WRECKFEST 1 — BRUSH TIRE MODEL TOOLKIT
-Public release v1.0
+Public release v1.1
 =====================================
 
 An interactive spreadsheet toolkit for analyzing and visualizing the tire
 physics of Wreckfest 1. The model is independently reconstructed from
-in-game telemetry and controlled experiments.
+telemetry and controlled experiments.
 
 FEATURES
   Longitudinal, lateral and combined friction curves; discrete bristles;
-  contact geometry, pressure distribution, effective radius; TSF/DSF and
+  contact geometry, pressure distribution, effective radius; TSF/DSSF and
   LDS/TSS model branches; WLF, temperature, load sensitivity, viscosity;
   rolling resistance, moments, thermal dynamics and relaxation research.
   Binary tire and surface profile import, controls, matrix and flowchart.
@@ -37,9 +37,9 @@ Read the application-specific readme.txt for more instructions.
 
 MODEL SELECTION
   TSF: Static Friction Curve Peak Grip = 0; WLF and static temperature.
-  DSF: Static Friction Curve Peak Grip > 0; direct slip-speed curves.
-  LDS: Optimal Slipangle = 0; load-dependent stiffness curves.
-  TSS: Optimal Slipangle > 0 (up to 30 degrees); target-slip stiffness.
+  DSSF: Static Friction Curve Peak Grip > 0; direct slip-speed curves.
+  LDS: Optimal Slipangle = 0; Load Dependent Stiffness Curves.
+  TSS: Optimal Slipangle > 0 (up to 30 degrees); Target Slip Stiffness.
   The two switches are independent. See Parameter Matrix and Model Math.
 
 LIMITATIONS
@@ -58,3 +58,44 @@ inspiration; LZ4 by Yann Collet is the format reference. See
 THIRD_PARTY_NOTICES.md and LICENSES/ for third-party terms and credits.
 This is an unofficial research/modding toolkit, not original game code.
 Not affiliated with Bugbear Entertainment or THQ Nordic.
+
+BRISTLE DIAGNOSTICS
+Bristle Views shows the active local combined solver. Each element checks
+its combined demand against its own release threshold before integration.
+Global Bristle Views independently calculates pure-axis forces and applies
+one whole-tire friction ellipse after summing. It is a rigid-brush
+comparison, not a confirmed alternative engine model or a full flexible-
+carcass/camber solver. In these two views blue = sticking, orange = sliding,
+gray = reference. Deflection scale B3 changes the illustration only.
+
+Bristle Debug is the common active-local dashboard. N4 selects Stepped
+(default) or Interpolated. Green = sticking; red = sliding; gray = unused
+reference. It shows longitudinal/lateral components, combined force,
+utilization, pressure, signed forces and elastic demand with directional
+release limits. The dashed limits are signed projections of the combined
+release threshold, not independent pure-slip limits. The shared source
+starts at row 520. Use Apply Bristles / Refresh or Validate charts as
+appropriate for your edition. The final three support sheets are Model Math,
+Import Library and Chart Rules (Excel) / Chart Labels (Calc).
+
+Use the dedicated workbook for your application. LibreOffice and Apache
+OpenOffice are maintained independently. Release notes: CHANGELOG.md.
+
+PARAMETER COMPARISON SHEETS
+Six worksheets contain 24 editable calculated comparisons: Compare Base,
+Compare Stiffness, Compare DSSF Slide, Compare DSSF Static, Compare DSSF
+Force and Compare TSF. Edit the three colored values above each chart.
+Legends display the parameter name and current value in your locale.
+The fixed reference settings are stated on each sheet. Changing these
+values does not modify Tire Setup or imported profiles.
+
+Excel and LibreOffice use 351 samples per comparison curve; OpenOffice uses
+176 samples and smaller helper calculations for its 32-bit limitations. Whole-tire comparisons use the same eight midpoint-element
+rigid-brush illustration as the wiki. Coefficient speed plots use
+log10(v / m/s); source data begin at row 60. Invalid scenarios are omitted.
+Static Friction Curve Peak Grip = 0 selects TSF, not DSSF. Slide Peak Grip
+= 0 is valid with positive Static Peak Grip. The DSSF examples require
+positive At Vel, H and N; zero-value behavior is not established.
+Optimal Slipangle = 0 selects LDS, not TSS. These are calculated
+illustrations, not new telemetry measurements. No additional macros
+are required for the comparison sheets.

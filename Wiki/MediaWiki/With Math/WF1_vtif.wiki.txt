@@ -1,0 +1,311 @@
+Companion articles: [[Vehicle Physics Tire Dynamics Profiles (.vpdp)|Surface and tire dynamics profiles (.vpdp)]] · '''Front tire properties (.vtif)''' · [[Vehicle Part Tires Rear (.vtir)|Rear tire properties (.vtir)]] · [[WF1 Brush Tire Model|WF1 Brush Tire Model]] · [[WF1 Parameter Activation Matrix|Parameter activation matrix]]
+
+Model articles: [[Temperature Shifter Friction (TSF)]] · [[Direct Slip Speed Friction (DSSF)]] · [[Load Dependent Stiffness Curves (LDS)]] · [[Target Slip Stiffness (TSS)]] · [[Model A]] · [[Model B]] · [[Model C]] · [[Model D]]
+
+__TOC__
+
+'''Wreckfest 1 · Tire geometry, physical properties, dynamics profile and upgrade configuration'''
+
+The <code>.vtif</code> file defines the front axle’s tire part. Its physical properties describe an individual wheel; the same part is selected for both wheels on that axle. The front and rear files use the same relevant physical-field structure in the versions investigated. Tire geometry and thermal transfer are defined here, while the surface-specific friction and brush dynamics are supplied by the named dynamics profile in the <code>.vpdp</code> file.
+
+This reference distinguishes the field’s intended role from a relationship demonstrated in controlled WF1 tests. It does not claim that every field, editor limit or binary enum has been independently verified. The investigated tire files use version 4; other versions may differ.
+
+In the equations, × is multiplication and a dot above a symbol indicates its time derivative. Tables identify the actual file parameters separately from measured or calculated quantities.
+
+<span id="tire-dynamics-profile"></span>
+== Tire Dynamics Profile ==
+
+The profile string links to the corresponding named surface dynamics profile. The selected <code>.vpdp</code> controls static and sliding coefficients, WLF, load sensitivity, pressure exponent and bias, stiffness, viscosity, Speed Sensitivity, Direct Slip Speed Friction curves, rolling resistance, thermal friction heating and other dynamic parameters. The tire’s width, radius, vertical spring rate, damping and transfer settings are retained in the tire file. A missing profile can result in fallback dynamics, which invalidates comparisons intended to isolate the missing profile’s parameters. Confirm the active surface file and expected full-sliding plateau before logging.
+
+<span id="model-selection"></span>
+== Model selection ==
+
+The two selectors are independent. Static Friction Curve Peak Grip chooses the friction law (0 = TSF, positive = DSSF). Optimal Slipangle chooses the tread stiffness law (0 = imported curves, positive = target). Four combinations share the same brush mechanism; positive Optimal Slipangle does not disable twist or bend. Asterisks indicate interactions not individually isolated. Negative Load Gain is interpreted algebraically; valid input −10 to +10, Optimal Slipangle 0–30°.
+
+See [[WF1 Parameter Activation Matrix|parameter activation matrix]] and the overall tire model article.
+
+<span id="tire"></span>
+== Tire ==
+
+<span id="radius"></span>
+=== Radius ===
+
+Radius is the unloaded outer radius of the complete wheel in metres (half of its diameter). Match it to the visual geometry where appropriate. It determines both the possible contact patch length and the wheel’s distance per revolution, in conjunction with deflection and effective radius. A larger radius does not by itself guarantee a higher achieved top speed: gearing, engine power and resistance also matter.
+
+<span id="width"></span>
+=== Width ===
+
+Width is the physical tire width in metres. In the reconstructed WF1 thermal model, width directly scales friction heating and both transfer processes. Doubling it from 0.197 to 0.394 m approximately doubles their rate coefficients under otherwise comparable conditions. That finding was obtained without assuming a real-tire thermal capacity law. The tests do not establish that width alone multiplies steady-state tire grip or that the footprint area is exactly width × length.
+
+<span id="spring-rate-damper-rate-and-max-deflection"></span>
+=== Spring Rate, Damper Rate and Max Deflection ===
+
+<span id="spring-rate"></span>
+==== Spring Rate ====
+
+Vertical stiffness in N/m.
+
+<span id="damper-rate"></span>
+==== Damper Rate ====
+
+Vertical damping in N·s/m.
+
+<span id="max-deflection"></span>
+==== Max Deflection ====
+
+Maximum configured radial deformation in m.
+
+<span id="contact-geometry-and-measured-deflection"></span>
+==== Contact geometry and measured deflection ====
+
+Spring Rate is the vertical stiffness <code>C_Fz</code> in N/m. Damper Rate is a damping coefficient, expressed in N·s/m. Max Deflection is the configured maximum vertical deformation in metres. A simple static reference is <code>δ_z = F_z/C_Fz</code>, but actual radial deflection in the game differs during driving, including at very small suspension velocities. Do not infer the game’s exact vertical spring/damper integration or deflection-stop law from this static reference. The experiments below use the logged actual VerticalDeflection, not load divided by spring rate.
+
+'''Confirmed geometry relationship.''' With unloaded radius <code>R_0</code>, loaded radius <code>R_l</code> and actual radial deflection <code>δ_z</code>, the measured ContactLength follows the exact circular chord:
+
+<math display="block">R_l=R_0-\delta_z</math>
+
+<math display="block">\boxed{L=2\times a=2\times\sqrt{R_0^2-R_l^2}=2\times\sqrt{2\times R_0\times\delta_z-\delta_z^2}}</math>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>R_0</code>
+| Unloaded tire radius, m.
+| <code>.vtif</code> / <code>.vtir</code> → Radius
+|-
+| <code>C_Fz</code>
+| Vertical spring rate, N/m.
+| <code>.vtif</code> / <code>.vtir</code> → Spring Rate
+|-
+| <code>F_z</code>
+| Normal load on one tire, N.
+| Telemetry: VerticalLoad
+|-
+| <code>δ_z</code>
+| Actual radial deflection, m.
+| Telemetry: VerticalDeflection; static spring estimate only if measured value unavailable
+|-
+| <code>R_l</code>
+| Loaded geometric radius, m.
+| Telemetry / calculated
+|-
+| <code>L,a</code>
+| Full contact chord and its half-length, m.
+| Telemetry: ContactLength / calculated geometry
+|}
+
+For small deflection, <code>L ≈ 2 × sqrt(2 × R_0 × δ_z)</code>, but the omitted square term is detectable. This is a geometry equation, not an equation for actual normal load or an assertion that the road surface is always flat. In the selected loaded front-left samples with unloaded radii of 0.2875 and 0.575 m, widths of 0.197 and 0.394 m, and spring rates of 150000 and 300000 N/m, the median absolute error of the exact contact length is approximately 0.00004–0.00015 mm, versus 1.29–5.09 mm for the small-deflection approximation. Use the exact chord when reconstructing logged length, and the measured length when available.
+
+[[File:WF1_radius_geometry.png|thumb|center|800px|The three radii and the contact chord. Deflection is exaggerated for readability.]]
+[[File:WF1_contact_length_measured.png|thumb|center|800px|Recomputed ContactLength telemetry versus the exact circular chord for radii of 0.2875 and 0.575 m, spring rates of 150000 and 300000 N/m, and widths of 0.197 and 0.394 m. The curves are predicted from the actual radial deflection.]]
+For a static worked example, <code>R_0 = 0.2875</code> m, <code>F_z = 4000</code> N and spring rate 300000 N/m give an estimated deflection of 13.333 mm, loaded radius 274.167 mm and contact length 173.077 mm. If spring rate is halved at the same load, estimated deflection doubles and the contact length increases. Longer contact gives the bristles more distance to develop force; for a near-rigid brush at fixed stiffness, more vertical stiffness generally means higher slip is required to produce the same force.
+
+The game also exposes an effective-radius-like raw quantity:
+
+<math display="block">R_e=R_0-\delta_z/3.</math>
+
+Here <code>R_e</code> is the effective rolling radius (m), used for wheel kinematics; it is not the loaded geometric radius. The factor <code>1/3</code> is inferred from raw telemetry, not an editable file parameter. The <code>.vpdp</code> Eff Radius Nominal Load and Eff Radius B D E fields belong to a separate, unverified parameterized candidate described in the dynamics-profile article.
+
+This matches the logged raw radius and near-free-rolling kinematics very closely. It is not interchangeable with loaded radius. Changing the <code>.vpdp</code> Eff Radius Nominal Load and B/D/E parameters, including setting B/D/E to zero, did not measurably change this radius or near-free-rolling kinematics in the tested brush configuration. Measurements with Optimal Slipangle enabled and with the alternative Friction Curve Static/Slide branch enabled separately also found no detectable B/D/E influence, including extreme B/D/E settings. Other configurations or subsystems remain possible. The raw EffectiveRadius and LoadedRadius channels are distinct; refer to the dynamics-profile article for their independent kinematic comparison.
+
+<span id="thermal-air-transfer-and-thermal-inner-transfer"></span>
+=== Thermal Air Transfer and Thermal Inner Transfer ===
+
+<span id="thermal-air-transfer"></span>
+==== Thermal Air Transfer ====
+
+Tread exchange toward profile Operating Temperature.
+
+<span id="thermal-inner-transfer"></span>
+==== Thermal Inner Transfer ====
+
+Tread-to-inner exchange.
+
+<span id="coupled-temperature-equations"></span>
+==== Coupled temperature equations ====
+
+'''Strongly supported fitted equations.''' The tread and inner tire temperatures are separate state variables. Thermal Air Transfer (<code>C_a</code>) drives tread temperature toward a reference target. For grounded tests, the target matches the surface profile’s Operating Temperature rather than necessarily the actual ambient air temperature. Thermal Inner Transfer (<code>C_i</code>) moves inner temperature toward the tread and exchanges the corresponding heat rate with the tread.
+
+<math display="block">A=K_a\times W\times C_a\times(T_s-T_{\mathrm{ref}}),\qquad I=K_i\times W\times C_i\times(T_s-T_i)</math>
+
+<math display="block">\dot T_s=H-A-I,\qquad \dot T_i=I.</math>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>H</code>
+| Friction heating rate, °C/s.
+| Calculated from <code>.vpdp</code> Thermal Friction Constant and current tire state
+|-
+| <code>W</code>
+| Physical tire width, m.
+| <code>.vtif</code> / <code>.vtir</code> → Width
+|-
+| <code>C_a,C_i</code>
+| Configured air and inner transfer coefficients.
+| <code>.vtif</code> / <code>.vtir</code> → Thermal Air Transfer / Thermal Inner Transfer
+|-
+| <code>K_a,K_i</code>
+| Fitted transfer normalizations (1.4472 and 0.7236 with width in metres).
+| Model constants, not editable game-file fields
+|-
+| <code>T_s,T_i</code>
+| Surface (tread) and inner tire temperatures, °C.
+| Telemetry / simulation
+|-
+| <code>T_ref</code>
+| Reference temperature, °C.
+| <code>.vpdp</code> → Operating Temperature for tested grounded conditions
+|-
+| <code>A,I</code>
+| Signed surface-to-reference and surface-to-inner rates, °C/s.
+| Calculated
+|-
+| <code>dT_s/dt,dT_i/dt</code>
+| Rates of change of surface and inner temperatures, °C/s.
+| Calculated
+|}
+
+Here H is friction heating from the <code>.vpdp</code> Thermal Friction Constant equation, W is width in metres, <code>T_s</code> and <code>T_i</code> are in Celsius, and the fitted constants are <code>K_a ≈ 1.4472</code>, <code>K_i ≈ 0.7236</code>. The resulting rates are in °C/s. A negative A or I reverses the direction of exchange; they are not cooling-only clamps. A transfer value of zero disables the corresponding term in the tested setup.
+
+The isolated tests demonstrated approximately linear scaling with the configured transfers. With width 0.197 m, doubling Air Transfer from 1 to 2 increases the measured effective rate from about 0.2852 to 0.5702 s⁻¹; doubling Inner Transfer from 1 to 2 increases it from about 0.14245 to 0.28510 s⁻¹. Doubling width at equal transfer settings approximately doubles these coefficients. A smaller vertical spring rate changes the contact length and therefore heating, but does not directly multiply the observed transfer rates. The constants above are fits, not exact recovered game constants.
+
+{| class="wikitable"
+|-
+! Example at width 0.197 m, transfers 1
+! style="text-align: right;"| Value
+|-
+| Effective air coefficient
+| style="text-align: right;"| 0.28510 s⁻¹
+|-
+| Effective inner coefficient
+| style="text-align: right;"| 0.14255 s⁻¹
+|-
+| Air exchange alone at Ts = 100 °C and target = 25 °C
+| style="text-align: right;"| −21.38 °C/s
+|-
+| Inner heating at Ts = 100 °C and Ti = 25 °C
+| style="text-align: right;"| +10.69 °C/s
+|}
+
+When both transfers are zero, the inner temperature stayed at its initial 25 °C in the tests even while tread temperature became very high. Friction heating is zero without normal load; observed airborne cooling at target 25 °C continues. The actual choice between an ambient and a different surface target while airborne has not yet been isolated. Do not assume the old statement about a fixed airborne temperature is confirmed for all conditions.
+
+[[File:WF1_thermal_measured.png|thumb|center|800px|Measured temperature-transfer rates with Air Transfer of 1 or 2 (Inner Transfer = 0), and Inner Transfer of 1 or 2 at widths of 197 or 394 mm. Points are selected consecutive samples; lines are least-squares slopes. Air-only points have estimated friction heating below 0.1 °C/s. The fitted inner rates approximately double for double width or double transfer setting.]]
+[[File:WF1_thermal_simulation.png|thumb|center|800px|Calculated 197 versus 394 mm tire thermal response with equal parameters and an illustrative 12-second slip-heating interval. The wider tire heats and cools more quickly.]]
+<span id="mass"></span>
+=== Mass ===
+
+The Mass field represents the configured wheel-part mass in kilograms per tire in the file. The two wheels on the axle share the part, so changing the field is not equivalent to adding the same amount once to the whole axle. It is a useful unsprung-mass parameter; the exact vehicle mass accounting with other part masses and upgrade Weight has not been isolated by this test series. Do not change rotational inertia accidentally when trying to isolate mass. Doubling Mass from 36 to 72 kg did not introduce an additional direct tire thermal-mass dependency once the actual contact geometry and vertical load were included in the heating fit. That does not mean wheel mass has no vehicle-dynamics effect.
+
+<span id="moment-of-inertia-and-wheel-inertia"></span>
+=== Moment Of Inertia and Wheel Inertia ===
+
+<span id="moment-of-inertia"></span>
+==== Moment Of Inertia ====
+
+Physical rotational inertia; preserve units and wheel convention.
+
+<span id="wheel-inertia"></span>
+==== Wheel Inertia ====
+
+Separate configured wheel field; exact contribution not fully isolated.
+
+<span id="inertia-interpretation"></span>
+==== Inertia interpretation ====
+
+The tire mass also enters a measured rolling-resistance moment contribution. In the tested configurations, the extra moment follows approximately <code>0.0001 × m × 9.81 × ω</code> in the raw Mx channel, where m is the tire mass in kg and ω is signed wheel angular velocity in rad/s. Doubling mass from 36 to 72 kg doubled the angular-velocity coefficient. The exact normalization and gravity dependence are unresolved; see the dynamics-profile article for Rolling Resistance Base and Sa. This term is separate from rotational inertia.
+
+Moment Of Inertia is a scalar rotational-inertia parameter. The Wheel Inertia field is a three-component inertia entry. Their units are conventionally kg·m². In general rotational dynamics, net torque equals moment of inertia times angular acceleration, <code>τ = I_rot × dω/dt</code>. Here <code>τ</code> is net torque (N·m), <code>I_rot</code> is rotational inertia (kg·m²) and <code>dω/dt</code> is angular acceleration (rad/s²). The subscript rot distinguishes inertia from the thermal transfer rate I above. A larger inertia requires greater torque for the same angular acceleration. A simple annular cylinder about its spin axis has <code>I_rot = 1 / 2 × m × (r_o^2 + r_i^2)</code>; here m is mass (kg), and the outer and inner radii <code>r_o</code> and <code>r_i</code> are in metres. These are geometry variables for a generic annular cylinder, not separate named tire-file fields. A real wheel assembly requires its actual mass distribution. Do not use the same inertia value blindly on every axis. The exact mapping of the Wheel Inertia components to game axes and coupling to the vehicle body has not been independently established by the current tire experiments. Preserve these values during friction/thermal comparisons unless specifically testing inertia.
+
+<span id="texture-paths"></span>
+== Texture Paths ==
+
+<span id="tire-texture-path"></span>
+=== Tire Texture Path ===
+
+Tire art resource.
+
+<span id="rim-texture-path"></span>
+=== Rim Texture Path ===
+
+Rim art resource.
+
+<span id="visual-configuration"></span>
+=== Visual configuration ===
+
+Tire Texture Path and Rim Texture Path select the tire and rim art resources independently. Preserve compatible texture paths when cloning a physics test tire, so the visual part is not changed unintentionally. The texture path is not a substitute for the physical Radius or Width values. The previous wiki’s resource-path conventions and examples remain useful as art documentation; the controlled physics experiments did not test texture loading behavior.
+
+<span id="upgrade-and-upgrade-parents"></span>
+== Upgrade and Upgrade Parents ==
+
+<span id="upgrade"></span>
+=== Upgrade ===
+
+Upgrade selection and metadata; not part of the continuous tire force equations.
+
+<span id="upgrade-parents"></span>
+=== Upgrade Parents ===
+
+Upgrade-parent references and availability relationships.
+
+<span id="binary-configuration"></span>
+=== Binary configuration ===
+
+The tire file is also a selectable upgrade, not just a physics data record. In the investigated v4 tire files, the tail contains an <code>UPGR</code> version 35 structure (stored as <code>rgpu</code> in the binary), followed by an Upgrade Parents record (<code>VEMR</code>, stored as <code>rmev</code>) with <code>.veru</code> parent references. The following field descriptions are an editing guide, not a complete binary specification.
+
+{| class="wikitable"
+|-
+! Upgrade field
+! Purpose / confidence
+|-
+| State, Availability, Category
+| Upgrade availability and classification; preserve valid values when cloning. Full numeric enum mappings not verified.
+|-
+| Name, Description, Manufacturer
+| Text records, potentially localized. A stale localization key can override a changed literal name.
+|-
+| Display Order, Icon
+| Menu ordering and appearance. Unique display orders help identify individual upgrades.
+|-
+| Sector Protection
+| Up to six directional entries in the supplied editor schema: Front, Rear, Left Side, Right Side, Top, Bottom. Nonempty binary record layout not yet verified.
+|-
+| Upgrade Value, Upgrade Unlock
+| Resource references for value and unlock behavior. Nonempty unlock encoding needs verification.
+|-
+| Install / Uninstall Visual Parts
+| Lists of visual-part identifiers; use the working maximum of 64 per list in this setup. Preserve the source lists when cloning physics tests.
+|-
+| Block Part Upgrade Menu
+| Menu ID used to prevent incompatible combinations. None = −1 verified; other enum numbers require non-None samples.
+|-
+| Visual Part Importance, Weight, Engine Efficiency
+| Present in editor; full binary field semantics/encoding require controlled examples.
+|-
+| Upgrade Parents
+| References to the parent <code>.veru</code> files. Preserve them so new tire upgrades remain attached to the intended vehicle.
+|}
+
+When cloning tire upgrades, use unique filenames, matching front/rear upgrade names and unchanged parent and visual-part references. A file can be installed alongside other tire upgrades instead of replacing the original tire every time. The binary reader decodes known length-prefixed fields and preserves unknown data rather than guessing offsets. In the observed tail, translation records are <code>TRAN</code> v2, visual lists <code>BSTR</code> v0, and parent list <code>VEMR</code> v0. More populated examples are needed to verify the sector and unlock payloads and numeric IDs.
+
+<span id="practical-testing-and-editing"></span>
+== Practical testing and editing ==
+
+# Clone a known working tire part, retaining the visual and parent references. Give it a unique filename and recognizable menu name.
+# Reference a unique dynamics profile in the correct surface <code>.vpdp</code>. Keep the reference profile and existing normal vehicle profiles intact. Use the safe working maximum of 64 profiles per surface file.
+# For friction tests, use matched geometry and a neutral temperature/WLF/load configuration unless that variable is being tested. For thermal tests, separate heating from cooling and record both temperatures. For kinematic radius tests, coast in neutral gear, record angular velocity and ground speed, and use actual radial deflection.
+# Log signed raw values for all wheels. If mixing front and rear test configurations, record the actual parameter configuration for each axle. Keep races separate whenever RaceTime resets.
+# Verify the measured plateau or other identifiable behavior before collecting a long run. A profile fallback is not the intended experiment.
+
+<span id="evidence-and-related-articles"></span>
+== Evidence and related articles ==
+
+The geometry and thermal relationships above are supported by raw telemetry measurements at different tire radii, widths, vertical spring rates and thermal transfer settings. These are reconstructed relationships, not engine source code. Further testing is needed to establish the exact thermal constants, airborne temperature target when ambient and operating temperatures differ, and the complete vertical spring/damper behavior. See the companion dynamics profile article and the general tire physics introduction for more detail.
+
+Original [https://tads.me.uk/wfwiki/index.php?title=Vehicle_Part_Tires_Front_%28%2A.vtif%29 Vehicle Part Tires Front wiki reference] supplies the field naming and order; historical interpretations are not used as physics validation.

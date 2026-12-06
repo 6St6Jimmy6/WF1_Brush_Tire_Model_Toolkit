@@ -1,0 +1,1797 @@
+Companion articles: '''Surface and tire dynamics profiles (.vpdp)''' · [[Vehicle Part Tires Front (.vtif)|Front tire properties (.vtif)]] · [[Vehicle Part Tires Rear (.vtir)|Rear tire properties (.vtir)]] · [[WF1 Brush Tire Model|WF1 Brush Tire Model]] · [[WF1 Parameter Activation Matrix|Parameter activation matrix]]
+
+Model articles: [[Temperature Shifter Friction (TSF)]] · [[Direct Slip Speed Friction (DSSF)]] · [[Load Dependent Stiffness Curves (LDS)]] · [[Target Slip Stiffness (TSS)]] · [[Model A]] · [[Model B]] · [[Model C]] · [[Model D]]
+
+__TOC__
+
+'''Wreckfest 1 · Parameter reference and experimental brush tire model · December 2026'''
+
+The tire dynamics profile describes how a particular tire behaves on a surface: friction, temperature response, load sensitivity, pressure distribution, tread and carcass stiffness, transient response and other effects. It is referenced by name from the front and rear tire part files (<code>.vtif</code> and <code>.vtir</code>). The <code>.vpdp</code> is surface-dependent. The existing file-reference documentation places the <code>.vpdl</code> list under <code>data/vehicle/shared/physics/tiredynamics/</code>; preserve the surface list and correct file location so the intended profile can be selected. The controlled tests did not independently verify every resource-loading rule.
+
+This is a reconstruction from controlled experiments and telemetry, not a description obtained from the game source code. The terms below follow the BagEdit field names. '''Confirmed in tests''' means that the tested relationship closely predicts the observations. '''Strongly supported''' indicates a model that fits well but has remaining assumptions. '''Candidate / unresolved''' means that the exact implementation is not established. These findings are for WF1; do not assume that WF2 uses the same element count or constants.
+
+<span id="reading-the-equations"></span>
+== Reading the equations ==
+
+In this extension-free edition, equations use text notation: <code>_</code> marks a subscript (e.g. <code>F_z</code>), <code>^</code> marks an exponent, <code>sqrt(x)</code> is the square root, <code>exp(x)</code> means e raised to x, <code>log10(x)</code> is the base-10 logarithm, and <code>dT/dt</code> is a time derivative. Parentheses delimit grouped expressions. The label <code>^eff</code> means effective, not a power. Σ denotes summation. The notation <code>sum(i = 1..N, term)</code> adds the term over elements 1 through N; <code>sum(i, term)</code> adds over all elements.
+
+The multiplication sign × always means multiply. A subscript identifies a direction, an element, or a particular quantity; it is not another factor. A superscript “eff” means effective (after applying multipliers), not an exponent. Greek μ (mu) denotes a friction coefficient; all friction coefficients and grip multipliers are dimensionless. The operator max selects the larger argument, Σ adds the indicated terms, vertical bars denote absolute value, and a dot above a quantity denotes its rate of change with time. The tables next to the equations identify editable BagEdit fields separately from state variables read from telemetry, calculated values and fitted constants. Directions use the measured WF1 force signs described in the combined-slip section.
+
+<span id="profiles-and-profile-name"></span>
+== Profiles and Profile Name ==
+
+The Profile Name is the string selected by the tire part. Use a unique and recognizable name, and ensure the profile exists in the active <code>.vpdp</code>. An unresolved name may cause the game to use the default profile rather than the intended profile, which can substantially change the measured forces. A correct-looking tire upgrade name is not evidence that the correct dynamics profile was loaded.
+
+The research files use a working maximum of '''64 profiles per surface file''', as specified for the tested setup. This is the safe limit to use in this workflow; the maximum for other game builds has not been independently established. Keep the existing default and any normal vehicle profiles that other tires still need. <code>freckwest2</code> is a useful conventional reference profile, not a neutral physics control.
+
+<span id="model-selection-and-parameter-activation"></span>
+== Model selection and parameter activation ==
+
+<span id="friction-model-terminology"></span>
+=== Friction model terminology ===
+
+'''Temperature Shifter Friction (TSF)''' uses the WLF-shifted slip-speed master curve for sliding friction, a separate tread-temperature multiplier for static friction, and Speed Sensitivity for sliding. '''Direct Slip Speed Friction (DSSF)''' uses independent static and sliding modified log-Gaussian curves of actual resultant slip speed; it bypasses WLF, static-temperature grip and Speed Sensitivity. Thermal heating and cooling remain active in both modes. These descriptive names are documentation terminology, not BagEdit field names.
+
+Independently, '''Load Dependent Stiffness Curves (LDS)''' use the imported Lat/Lon stiffness curves, and '''Target Slip Stiffness (TSS)''' replaces them when Optimal Slipangle is positive. Twist and Bend are not switched off. The combinations are A = TSF + LDS, B = TSF + TSS, C = DSSF + LDS, D = DSSF + TSS.
+
+The two selectors are independent. Static Friction Curve Peak Grip chooses the friction law (0 = TSF, positive = DSSF). Optimal Slipangle chooses the tread stiffness law (0 = imported curves, positive = target). Four combinations share the same brush mechanism; positive Optimal Slipangle does not disable twist or bend. Asterisks indicate interactions not individually isolated. Negative Load Gain is interpreted algebraically; valid input −10 to +10, Optimal Slipangle 0–30°.
+
+[[File:WF1_Model_Flow.png|thumb|center|800px|Model flow]]
+{| class="wikitable"
+|-
+! Parameter / group
+! A: TSF + LDS
+! B: TSF + TSS
+! C: DSSF + LDS
+! D: DSSF + TSS
+! Condition / evidence / limitation
+|-
+| Friction Curve Static — Peak Grip
+| 0: TSF
+| 0: TSF
+| &gt;0: DSSF
+| &gt;0: DSSF
+| Primary friction selector; slide Peak alone does not activate.
+|-
+| Optimal Slipangle
+| 0: curve stiffness
+| &gt;0: target stiffness
+| 0: curve stiffness
+| &gt;0: target stiffness
+| Input range 0–30°. Both tread axes replaced when &gt;0 (4° target, independent friction/pressure/stiffness changes and combined DSSF selection).
+|-
+| Vertical spring / damper / tire geometry
+| Active
+| Active
+| Active
+| Active
+| Common contact patch, load and radial geometry; not separate friction models.
+|-
+| Effective Radius Nominal Load / B D E
+| No effect found
+| No effect found
+| No effect found
+| Unisolated
+| R_eff=R0−δ/3 in tested paths; historical candidate shown only.
+|-
+| Pressure Distribution Exponent
+| Active
+| Active
+| Active
+| Active
+| Pressure correction integrated once; initial target stiffness unchanged when exponent is changed to 1 or 4.
+|-
+| Pressure Distribution Bias
+| Active
+| Active
+| Unisolated
+| Unisolated
+| Signed slip-dependent bias; same local candidate used in all modes.
+|-
+| Stiffness Lon Curve / legacy Lon
+| Active
+| Replaced
+| Active
+| Replaced
+| Load-dependent input curve; local kx target is independent of base μ and n in tested range.
+|-
+| Stiffness Lat Curve / legacy Lat
+| Active
+| Replaced
+| Active
+| Replaced
+| Reducing lateral stiffness to 2000 has no effect on initial target stiffness.
+|-
+| Load Gain K
+| Bypassed
+| Signed gain
+| Bypassed
+| Signed gain
+| Input −10 to +10. αtarget=α0+K Fz/1000; signed extrapolation assumed; reject nonpositive target.
+|-
+| Twist / Bend Stiffness
+| Active
+| Active
+| Active*
+| Active*
+| Reducing Twist or Bend individually from 1000000 to 10000 reduces lateral slope even with a 4° target. *DSSF compliance not isolated; local solver omits it.
+|-
+| Stiffness Camber / Sensitivity curves
+| Active / unresolved
+| Unresolved interaction
+| Unresolved interaction
+| Unresolved interaction
+| Camber thrust supported; sensitivity and exact interaction unresolved.
+|-
+| Lat/Lon Friction (Static, Slide)
+| Base μ per axis
+| Base μ per axis
+| Lateral curve baseline; lon base scaling
+| Same as DSSF
+| Independent Lat Static/Slide = <code>0.7/0.3</code> and Lon Static/Slide = <code>1.6/0.9</code> sweeps. Cj from lateral base; μy=Cj Gy; μx=Cj μx,base Gx².
+|-
+| Friction Curve Static — At Vel / H / N
+| Bypassed
+| Bypassed
+| Active
+| Active
+| Changing only Static At Vel/H/N while holding Peak Grip fixed at <code>1.4</code> (resulting Static Peak Grip/At Vel/H/N = <code>1.4/12/2/1.5</code>) supports an independent static curve.
+|-
+| Friction Curve Slide — Peak Grip / At Vel / H / N
+| Bypassed
+| Bypassed
+| Active
+| Active
+| Zero sliding peak is not an off switch in DSSF mode.
+|-
+| WLF Tg / Adhesion / Micro / Macro
+| Active: sliding
+| Active: sliding
+| Bypassed
+| Bypassed
+| Neutral when component sum is 1. WLF not applied to static.
+|-
+| Static Friction Temperatures / Grip
+| Active: static
+| Active: static
+| Bypassed
+| Bypassed
+| Positive knots: log-quadratic; all 1 neutral. Zero knots: exact interior law unresolved; Cold/Peak/Max grip = <code>0/1/0</code> at 74.99749 °C gives ≈1 near the peak.
+|-
+| Speed Sensitivity
+| Active: sliding
+| Active: sliding*
+| Bypassed
+| Bypassed
+| <code>Speed Sensitivity = 0.02</code> in DSSF favors bypass (93.9% versus 43.5% within 0.01 μ). *TSF target interaction not isolated; same branch assumed.
+|-
+| Lat/Lon Load Sensitivity
+| Active: Gx, Gy
+| Active: Gx, Gy
+| Active: Gx², Gy
+| Active: Gx², Gy
+| Power 0 neutral; offset &gt;0. Confirmed with load powers set to 0, and separately varied directional base coefficients.
+|-
+| Additional static release
+| max(μs, μd)
+| max(μs, μd)
+| max(μs, μd)
+| max(μs, μd)
+| Compare effective coefficients after scaling; not a direct extra force.
+|-
+| Viscous Force / Max Viscous Force
+| Active
+| Active*
+| Active
+| Active*
+| Viscous Force 0.02 and Max Viscous Force 0.25 confirm the signed lateral additive cap. *Target combination not isolated.
+|-
+| Rolling Resistance Base / Sa
+| Active
+| Active
+| Active
+| Active*
+| Sa speed gate 8–12 m/s. Mass damping remains with Base=Sa=0.
+|-
+| Tire Mass / angular speed
+| Active
+| Active
+| Active
+| Active*
+| At tire masses 72 and 18 kg with configurable resistance terms zero: 0.0001 m g ω; coefficient matches within 0.03%.
+|-
+| Rolling Resistance Velsq / Induced Drag
+| Omitted
+| Omitted
+| Omitted
+| Omitted
+| No effect found in tested paths; assume disabled for current reconstruction. Deprioritized.
+|-
+| Thermal Friction Constant
+| Active
+| Active
+| Active
+| Active
+| With air/inner transfer zero, changing Thermal Friction Constant from 0.025 to 0.05 supports DSSF μ in the same heating law; 0 neutral.
+|-
+| Thermal Air / Inner Transfer (.vtif/.vtir)
+| Active
+| Active
+| Active*
+| Active*
+| Width-scaled thermal exchange; 0 neutral. DSSF interaction not isolated.
+|-
+| Operating Temperature
+| Air target
+| Air target
+| Air target
+| Air target
+| Air transfer must be nonzero; not ambient automatically.
+|-
+| Relaxation Lat / Lon / Elem
+| Candidate
+| Candidate
+| Unisolated
+| Unisolated
+| Directional first-order approximation; exact element law unresolved.
+|-
+| Slow Down / Friction Boost
+| Unresolved
+| Unresolved
+| Unresolved
+| Unresolved
+| Zero used for isolation; not confirmed switch.
+|}
+
+<span id="eff-radius-nominal-load-and-eff-radius-b-d-e"></span>
+== Eff Radius Nominal Load and Eff Radius B D E ==
+
+'''Raw kinematic radius strongly supported; historical B/D/E usage unresolved.''' The raw memory value identified as EffectiveRadius follows the following relationship extremely closely in the tested configurations:
+
+<pre>R_e = R_0 − δ_z / 3
+R_l = R_0 − δ_z</pre>
+
+This is not a conversion performed by the telemetry logger. An independent near-free-rolling estimate <code>V_x/&#124;ω&#124;</code> agrees much better with the raw radius than with the historical B/D/E formula. The original B/D/E candidate is
+
+<pre>δ_0 = F_z0 / C_Fz
+R_(e,BDE) = R_0 − δ_0 × [D × atan(B × δ_z / δ_0) + E × δ_z / δ_0]</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>R_0</code>
+| Unloaded outer radius, m.
+| <code>.vtif</code> / <code>.vtir</code> → Radius
+|-
+| <code>R_l,R_e</code>
+| Loaded radius and raw effective radius model, m.
+| Telemetry / calculated
+|-
+| <code>δ_z</code>
+| Actual radial deflection, m.
+| Telemetry: VerticalDeflection
+|-
+| <code>V_x,ω</code>
+| Forward ground speed (m/s) and wheel angular velocity (rad/s).
+| Telemetry: TravelSpeed and AngularVelocity in near-straight rolling
+|-
+| <code>F_z0</code>
+| Nominal load, N.
+| <code>.vpdp</code> → Eff Radius Nominal Load
+|-
+| <code>C_Fz</code>
+| Vertical spring rate, N/m.
+| <code>.vtif</code> / <code>.vtir</code> → Spring Rate
+|-
+| <code>B,D,E</code>
+| Shape, arctangent amplitude and linear term in the historical B/D/E candidate.
+| <code>.vpdp</code> → Eff Radius B D E; actual usage unresolved
+|-
+| <code>δ_0</code>
+| Reference deflection, m.
+| Calculated from nominal load and spring rate
+|-
+| <code>R_(e,BDE)</code>
+| Effective radius from historical parameterized formula, m.
+| Calculated candidate, not established game behavior
+|}
+
+[[File:WF1_effective_radius_measured.png|thumb|center|800px|Free-rolling comparison for a tire with radius 0.2875 m and vertical spring rate 150000 N/m. Dots show independent travel-speed/angular-velocity estimates and open symbols the raw radius. Curves show the one-third model and the B/D/E candidate, with nominal load 5000 N, <code>B/D/E = 8/0.25/0.03</code>.]]
+Changing Eff Radius Nominal Load and B, D and E across very different values does not measurably change the raw effective radius or its free-rolling kinematic relationship under the tested brush settings. These comparisons used unloaded radius 0.2875 m, spring rate 150000 N/m, neutral alternate Optimal Slipangle/Load Gain fields and inactive alternate velocity-dependent friction curves. The radius estimated independently from travel speed and angular velocity is compared with three quantities below. The filters require ground speed above 5 m/s, vertical load above 500 N, absolute slip ratio below 0.002, absolute slip angle below 0.01 rad, longitudinal slip speed below 0.03 m/s, lateral slip speed below 0.1 m/s, angular velocity magnitude above 1 rad/s, and effectively zero brake/handbrake torque.
+
+{| class="wikitable"
+|-
+! style="text-align: right;"| Nominal Load (N)
+! style="text-align: right;"| B
+! style="text-align: right;"| D
+! style="text-align: right;"| E
+! style="text-align: right;"| Raw EffectiveRadius median error (mm)
+! style="text-align: right;"| Geometric LoadedRadius median error (mm)
+! style="text-align: right;"| B/D/E formula median error (mm)
+|-
+| style="text-align: right;"| 5000
+| style="text-align: right;"| 0
+| style="text-align: right;"| 0
+| style="text-align: right;"| 0
+| style="text-align: right;"| 0.066
+| style="text-align: right;"| 17.837
+| style="text-align: right;"| 8.828
+|-
+| style="text-align: right;"| 5000
+| style="text-align: right;"| 8
+| style="text-align: right;"| 1
+| style="text-align: right;"| 0.5
+| style="text-align: right;"| 0.095
+| style="text-align: right;"| 17.802
+| style="text-align: right;"| 51.678
+|-
+| style="text-align: right;"| 5000
+| style="text-align: right;"| 0.5
+| style="text-align: right;"| 0.25
+| style="text-align: right;"| 0.03
+| style="text-align: right;"| 0.071
+| style="text-align: right;"| 17.851
+| style="text-align: right;"| 4.867
+|-
+| style="text-align: right;"| 1000
+| style="text-align: right;"| 8
+| style="text-align: right;"| 0.25
+| style="text-align: right;"| 0.03
+| style="text-align: right;"| 0.093
+| style="text-align: right;"| 17.793
+| style="text-align: right;"| 5.460
+|}
+
+[[File:WF1_effective_radius_parameters.png|thumb|center|800px|Median error against independently estimated near-free-rolling radius for several nominal-load and B/D/E settings. The raw EffectiveRadius channel is separate from the LoadedRadius channel. The axis is logarithmic so the small raw-radius errors remain visible.]]
+The raw EffectiveRadius agrees with one-third deflection to approximately 0.00002–0.00003 mm in these configurations. These results rule out the historical B/D/E equation as the normal rolling-radius law for the tested brush setup, but do not prove the parameters are universally unused. Subsequent measurements with <code>Optimal Slipangle = 4°</code> and with positive Static Peak Grip enabling the Direct Slip Speed Friction curves also showed no detectable B/D/E influence. With <code>B = 8</code>, <code>D = 1</code> and <code>E = 0.5</code>, nominal load 5000 N, the independent rolling-radius errors were roughly 0.05–0.16 mm for raw EffectiveRadius versus about 50–51 mm for the historical B/D/E equation. Neither separately enabled mode activates that candidate radius law in the tested configurations. Other combinations or subsystems are still possible; do not conclude that the parameters are universally unused. Use the one-third model for the presently reconstructed brush kinematics, and use the loaded geometric radius for contact geometry and the measured My relation.
+
+<span id="eff-radius-nominal-load"></span>
+=== Eff Radius Nominal Load ===
+
+Reference load for the historical B/D/E candidate.
+
+<span id="eff-radius-b"></span>
+=== Eff Radius B ===
+
+Shape factor of historical radius candidate.
+
+<span id="eff-radius-d"></span>
+=== Eff Radius D ===
+
+Amplitude factor of historical radius candidate.
+
+<span id="eff-radius-e"></span>
+=== Eff Radius E ===
+
+Linear factor of historical radius candidate. No observed effect in separately tested paths.
+
+<span id="pressure-distribution-exponent-and-pressure-distribution-bias"></span>
+== Pressure Distribution Exponent and Pressure Distribution Bias ==
+
+[[File:WF1_Friction_Base_Parameters.png|thumb|center|900px|Pure longitudinal active local solver. Fz = 4000 N, R = 0.2875 m, vertical rate = 300000 N/m, 8 midpoint elements, kx = 10 MN/m², μs = 1, μd = 0.5, n = 2 and b = 0 except the varied field. Temperature, speed and load multipliers neutral. Bias uses −bκ, not a constant pressure shift.]]
+
+<span id="contact-patch-coordinates"></span>
+=== Contact-patch coordinates ===
+
+'''Confirmed in the tested pressure and fully sliding moment cases.''' Let <code>a = L/2</code> be the half-length of the patch. Define x from its center, with +a at the leading edge and −a at the trailing edge. Set <code>t = x/a</code>. The normalized line load model is
+
+<pre>q_z(x) = ((n + 1) × F_z) / (2 × a × n) × (1 − &#124;t&#124;^n) × (1 − b × κ × t)</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>n</code>
+| Pressure shape exponent, dimensionless.
+| <code>.vpdp</code> → Pressure Distribution Exponent
+|-
+| <code>b</code>
+| Configured pressure bias, dimensionless.
+| <code>.vpdp</code> → Pressure Distribution Bias
+|-
+| <code>κ</code>
+| Signed longitudinal slip ratio, dimensionless.
+| Telemetry: SlipRatio
+|-
+| <code>F_z</code>
+| Vertical load, N.
+| Telemetry: VerticalLoad
+|-
+| <code>L,a</code>
+| Full contact length and half contact length, m.
+| Telemetry: ContactLength; a = L / 2
+|-
+| <code>x</code>
+| Position relative to patch center, m (positive toward leading edge).
+| Calculated coordinate
+|-
+| <code>t</code>
+| Normalized position x/a, from −1 to +1; not time in this equation.
+| Calculated coordinate
+|-
+| <code>q_z(x)</code>
+| Normal force per unit contact length, N/m.
+| Calculated
+|}
+
+Here n is Pressure Distribution Exponent and b is the configured Pressure Distribution Bias. <code>q_z</code> is a force per unit length (N/m), not a pressure in pascals. Integrating the continuous function yields <code>F_z</code> for symmetric limits; the odd bias term integrates to zero. The effective bias is <code>-b × κ</code> in this coordinate convention. Thus pressure is symmetric at zero longitudinal slip, and braking reverses the bias produced by acceleration. This replaces the earlier assumption of a permanently offset pressure peak. The tested bias range is −1 to +1 with signed slip ratio in the tested domain; clipping and behavior outside it are not established.
+
+[[File:WF1_pressure_exponent.png|thumb|center|800px|Calculated unbiased line-load distribution for Pressure Distribution Exponent (n) = 1, 2 and 4, with dots marking the eight element centers. Increasing n broadens the central high-load region and steepens the fall near the edges.]]
+[[File:WF1_pressure_bias.png|thumb|center|800px|Calculated line loads for Pressure Distribution Bias (b) = +0.5 at negative, zero and positive longitudinal slip. Bias is dynamic, not an always-on front/rear shift.]]
+<span id="discrete-integration-eight-elements-in-wf1"></span>
+=== Discrete integration — eight elements in WF1 ===
+
+The experiments strongly support <code>N=8</code> equal-length midpoint elements across the full patch. Define
+
+<pre>Δx = (2 × a) / N
+t_i = 1 − (2 × i − 1) / N
+x_i = a × t_i
+i = 1,…,N</pre>
+
+<pre>F_(z,i) = q_z(x_i) × Δx = F_z × (n + 1) / (n × N) × (1 − &#124;t_i&#124;^n) × (1 − b × κ × t_i)</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>N</code>
+| Number of equally spaced elements (8 in WF1).
+| Inferred engine discretization, not a <code>.vpdp</code> parameter
+|-
+| <code>i</code>
+| Element index, from 1 at the leading end to N at the trailing end.
+| Notation only
+|-
+| <code>Δx</code>
+| Length represented by one element, m.
+| Calculated
+|-
+| <code>t_i,x_i</code>
+| Normalized coordinate and physical center coordinate of element i; dimensionless and m respectively.
+| Calculated
+|-
+| <code>F_(z,i)</code>
+| Normal load assigned to element i, N.
+| Calculated from line load and element length
+|}
+
+WF1 appears to preserve the midpoint integration’s small difference from the continuous integral rather than renormalize it. The correction for full sliding is
+
+<pre>P_(n,N) = (n + 1) / (n × N) × sum(i = 1..N, 1 − &#124;t_i&#124;^n)</pre>
+
+The dimensionless factor <code>P_(n,N)</code> is the ratio of summed midpoint element loads to the input vertical load. It is calculated from the <code>.vpdp</code> exponent n and element count N, not a separate editable grip parameter. The summation adds the contribution of every element from <code>i = 1</code> to N.
+
+{| class="wikitable"
+|-
+! style="text-align: right;"| Exponent
+! style="text-align: right;"| Midpoint correction, <code>N=8</code>
+! style="text-align: right;"| Predicted pure sliding μ for base 0.5
+|-
+| style="text-align: right;"| 1
+| style="text-align: right;"| 1.000000000
+| style="text-align: right;"| 0.500000000
+|-
+| style="text-align: right;"| 2
+| style="text-align: right;"| 1.007812500
+| style="text-align: right;"| 0.503906250
+|-
+| style="text-align: right;"| 4
+| style="text-align: right;"| 1.012878418
+| style="text-align: right;"| 0.506439209
+|}
+
+Measurements at pressure exponents 1, 2 and 4 support these values. Symmetric element centers cancel the odd bias term, so changing b does not change <code>P_(n,N)</code> by itself. Use the actual bristle loads locally in the solver; do not multiply their summed result by <code>P_(n,N)</code> a second time.
+
+<span id="evidence-from-aligning-torque"></span>
+=== Evidence from aligning torque ===
+
+In full sliding without viscosity, the lateral force is proportional to each element’s normal load. Therefore
+
+<pre>M_z / (F_y × a) = -b × κ × (sum(i, (1 − &#124;t_i&#124;^n) × t_i^2)) / (sum(i, 1 − &#124;t_i&#124;^n))</pre>
+
+Here <code>M_z</code> is the measured aligning-moment channel (N·m), <code>F_y</code> is the measured lateral force (N), and <code>a</code> is the contact half-length (m). Their normalized ratio is dimensionless. Each sum runs over all N elements; <code>t_i</code>, n, b and κ have the meanings defined above.
+
+For <code>n=2</code>, <code>N=8</code> the ratio of sums is 0.2060319767. This is a direct way to test the pressure distribution independently of the shape of the static grip curve. For configured bias values of +1, −1, +0.5 and −0.5, with exponent 2 and eight elements, the selected raw normalized moments agree with the signed-slip model to a median absolute error between approximately <code>5 × 10^(-10)</code> and <code>9 × 10^(-9)</code>. The comparison is limited to loaded, predicted fully sliding samples with substantial lateral velocity and force, negligible camber and no viscosity.
+
+[[File:WF1_bias_measured.png|thumb|center|800px|Raw telemetry normalized moment Mz / (Fy × a), where Mz is aligning moment, Fy is lateral force and a is half contact length (points), and the derived straight-line prediction (lines) for configured biases +1, −1, +0.5 and −0.5.]]
+<span id="pressure-distribution-exponent"></span>
+=== Pressure Distribution Exponent ===
+
+Controls the shape of the normalized pressure density (tested 1–5).
+
+<span id="pressure-distribution-bias"></span>
+=== Pressure Distribution Bias ===
+
+Signed slip-dependent skew; exact DSSF interaction not separately isolated.
+
+<span id="elastic-stiffness-and-camber"></span>
+== Elastic stiffness and camber ==
+
+<span id="stiffness-latlon-curves"></span>
+=== Stiffness Lat/Lon Curves ===
+
+'''Confirmed for the longitudinal scaling and strongly supported laterally.''' These are Load Dependent Stiffness Curves. Each knot gives a normal load in N and a stiffness value; read the actual curve from the file rather than assume it is constant. For example, Load Dependent Stiffness Curves with longitudinal <code>C_x = 6000 + F_z</code> and lateral <code>C_y = 4000 + F_z</code> over the 0–8000 N knot range closely reproduce the measured sticking behavior, particularly longitudinally. The conversion is:
+
+<pre>k_x = 1000 × C_x
+k_y ≈ 1000 × C_y</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>C_x,C_y</code>
+| Configured stiffness at the current load (treated as N/m in this model).
+| <code>.vpdp</code> → Stiffness Lon Curve / Stiffness Lat Curve, evaluated at Fz
+|-
+| <code>k_x,k_y</code>
+| Distributed longitudinal and lateral bristle stiffness, N/m².
+| Calculated; ×1000 conversion established longitudinally, approximate laterally
+|-
+| <code>L</code>
+| Full contact length, m.
+| Telemetry / geometry
+|}
+
+Here k is distributed bristle stiffness in N/m² and C is the configured stiffness (treated as N/m in this model). Do not confuse C with the whole-tire force-versus-slip slope. With fixed contact length L and all elements sticking, the longitudinal brush slope is <code>k_x × L^2/2</code> (N per unit slip). Higher stiffness therefore means less slip is required to reach a given elastic force. A longer patch has a similar effect. The lateral approximation is most accurate for the very stiff twist/bend, near-zero camber tests.
+
+<span id="stiffness-carcass-lat-lon-twist-bend"></span>
+=== Stiffness Carcass (Lat, Lon, Twist, Bend) ===
+
+'''Partially understood.''' Where load-dependent Lat/Lon curves are present, those curves provide the stiffness used by the reconstructed solver. Which scalar fields are used in each earlier file version or other model path is not yet established. Twist and Bend change the lateral carcass response. The very high values of 1000000 used in many tests reduce the influence of those degrees of freedom, making the local brush equations easier to identify. Do not assume the rigid solver predicts every flexible carcass case. Reducing Twist and Bend stiffness individually or together to 10000 provides a comparison with the near-rigid configuration; a complete coupled equilibrium still requires further research.
+
+[[File:WF1_Friction_Stiffness_Load_Speed.png|thumb|center|900px|Same pure longitudinal baseline as the base-parameter plot. LDS uses the explicit local stiffness; TSS uses kx = 2Fz[1.5/tan(αtarget)]/L², with Load Gain K = 0. Load sensitivity Offset = 4000 N; Speed Sensitivity uses vₛ = 20|κ| m/s as an explicit illustration, not a measured travel-speed mapping.]]
+
+<span id="optimal-slipangle-load-gain-k"></span>
+=== Optimal Slipangle, Load Gain K ===
+
+'''Load-adjusted target and replacement longitudinal stiffness strongly supported.''' Enabling a positive Optimal Slipangle does not disable the entire brush model. The observed target is a load-dependent angle in degrees:
+
+<pre>α_target = α_0 + K_load × F_z / 1000</pre>
+
+At Optimal Slipangle 4°, varying base static friction to 2, sliding friction to 1, and pressure exponent to 1 or 4 supports the same numerator 1.5 independent of tested base friction and pressure exponent. Initial normalized longitudinal stiffness is:
+
+<pre>K_x = 1.5 / (tan(α_target × π/180))</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>α_0</code>
+| Target angle before load adjustment, degrees.
+| <code>.vpdp</code> → Optimal Slipangle
+|-
+| <code>K_load</code>
+| Load Gain K, degrees per kN in the reconstructed equation.
+| <code>.vpdp</code> → Load Gain K
+|-
+| <code>F_z</code>
+| Vertical tire load, N.
+| Telemetry
+|-
+| <code>α_target</code>
+| Load-adjusted target angle, degrees.
+| Calculated
+|-
+| <code>K_x</code>
+| Initial normalized longitudinal stiffness (change in Fx/Fz per unit slip ratio).
+| Calculated
+|-
+| 1.5
+| 1.5 supported across tested friction and pressure settings.
+| 4° target with independently varied base coefficients and pressure exponent
+|-
+| <code>π/180</code>
+| Conversion from degrees to radians.
+| Mathematical constant
+|}
+
+For example <code>α0=4°</code> and <code>K=1</code> at 4000 N give 8°. With <code>K=0</code>, 4° and 12° give 21.451 and 7.057. Optimal Slipangle input is 0–30°; Load Gain K input is −10 to +10. Assume negative K acts algebraically in the same equation. A run with <code>Optimal Slipangle = 0</code> and <code>Load Gain K = 1</code> supports bypass of Load Gain when <code>α0=0</code>. Nonpositive adjusted target is unsupported; the workbook flags it rather than extrapolating.
+
+The equivalent local brush stiffness follows from the initial linear pure-longitudinal brush response, using full contact length L:
+
+<pre>K_x = (k_x × L^2) / (2 × F_z)
+k_x = (2 × F_z × K_x) / (L^2)</pre>
+
+kx is the local elastic stiffness per unit contact-patch length in N/m² and L is full contact length. The longitudinal and lateral tread curves are replaced; lateral stiffness reduced to 2000 leaves the target slope unchanged, while separately reducing Twist and Bend to 10000 reduces lateral stiffness. ky=kx is the rigid-carcass local candidate; complete flexible-carcass and camber equations remain unresolved.
+
+[[File:WF1_optimal_slipangle.png|thumb|center|800px|Load-adjusted target and normalized stiffness for several Optimal Slipangle and Load Gain K values. Open markers represent binned low-slip longitudinal measurements. The stiffness panel is limited to positive targets and the range shown. The numerator 1.5 applies to the tested friction and pressure settings.]]
+Loaded moving samples continue to reach absolute Slip Ratio 1 and absolute Slip Angle 45° with these options and with the Direct Slip Speed Friction curves. These observed extrema are consistent with the earlier brush-model limits, not proof of every clamp or edge case in the engine.
+
+<span id="stiffness-camber-and-sensitivity-camber-latlon-curves"></span>
+=== Stiffness Camber and Sensitivity Camber Lat/Lon Curves ===
+
+'''Camber thrust supported; sensitivity role unresolved.''' Changing Stiffness Camber changes the lateral force generated at small slip and nonzero camber. With Stiffness Camber set to zero, near-zero-slip camber thrust is strongly reduced. With Stiffness Camber = 5, reducing both sensitivity curves from 1 to 0.5 or setting them to zero (approximately 3° camber) did not eliminate or proportionally halve camber thrust. These observations rule out treating sensitivity simply as a multiplier on the complete thrust in the tested conditions. The 6° results remain ambiguous. Do not use a fixed unverified camber multiplier in the local solver or confuse camber with slip angle.
+
+<span id="parameter-reference-stiffness"></span>
+=== Parameter reference — stiffness ===
+
+<span id="stiffness-lat-curve"></span>
+==== Stiffness Lat Curve ====
+
+Load-dependent lateral stiffness, bypassed by Target Slip Stiffness.
+
+<span id="stiffness-lon-curve"></span>
+==== Stiffness Lon Curve ====
+
+Load-dependent longitudinal stiffness, bypassed by Target Slip Stiffness.
+
+<span id="stiffness-carcass-lat"></span>
+==== Stiffness Carcass — Lat ====
+
+Scalar lateral carcass field; exact fallback conditions unresolved.
+
+<span id="stiffness-carcass-lon"></span>
+==== Stiffness Carcass — Lon ====
+
+Scalar longitudinal carcass field; exact fallback conditions unresolved.
+
+<span id="stiffness-carcass-twist"></span>
+==== Stiffness Carcass — Twist ====
+
+Lateral torsional compliance; remains active with Target Slip Stiffness.
+
+<span id="stiffness-carcass-bend"></span>
+==== Stiffness Carcass — Bend ====
+
+Lateral bending compliance; remains active with Target Slip Stiffness.
+
+<span id="optimal-slipangle"></span>
+==== Optimal Slipangle ====
+
+0° selects imported stiffness curves; positive up to 30° selects Target Slip Stiffness.
+
+<span id="load-gain-k"></span>
+==== Load Gain K ====
+
+Signed load adjustment in degrees per kN, input −10 to +10; bypassed when Optimal Slipangle is zero.
+
+<span id="stiffness-camber"></span>
+==== Stiffness Camber ====
+
+Camber thrust stiffness; exact coupled model unresolved.
+
+<span id="sensitivity-camber-lat-curve"></span>
+==== Sensitivity Camber Lat Curve ====
+
+Imported lateral camber curve; exact application unverified.
+
+<span id="sensitivity-camber-lon-curve"></span>
+==== Sensitivity Camber Lon Curve ====
+
+Imported longitudinal camber curve; exact application unverified.
+
+<span id="friction-coefficients-and-slip-speed-laws"></span>
+== Friction coefficients and slip-speed laws ==
+
+<span id="lat-lon-friction-static-slide"></span>
+=== Lat &amp; Lon Friction (Static, Slide) ===
+
+'''Confirmed / strongly supported.''' Each direction has its own static and sliding coefficient. The longitudinal direction is along the wheel heading; the lateral direction is transverse to it. The coefficients are dimensionless and do not directly specify whole-tire peak grip. Static friction governs the release of an individual adhering element. Sliding friction governs its force after it releases. Stiffness, load, contact length and pressure distribution determine when each element releases. Consequently a static coefficient of 2 and a sliding coefficient of 1 do not universally produce a tire peak of 1.5.
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>j ∈ &#123;x,y&#125;</code>
+| Direction index: x = longitudinal (Lon), y = lateral (Lat).
+| Notation only
+|-
+| <code>μ_(d,j)</code>
+| Base sliding (dynamic) friction coefficient. d means sliding.
+| <code>.vpdp</code> → Lon Friction (Static, Slide) / Lat Friction (Static, Slide), '''Slide''' entry
+|-
+| <code>μ_(s,j)</code>
+| Base static friction coefficient. s means static.
+| <code>.vpdp</code> → Lon Friction (Static, Slide) / Lat Friction (Static, Slide), '''Static''' entry
+|-
+| <code>G_WLF</code>
+| Resultant-speed WLF sliding-grip multiplier.
+| Calculated from <code>.vpdp</code> WLF control points, grip values and Glass Transition Temperature; see WLF section
+|-
+| <code>G_v</code>
+| Resultant sliding-speed sensitivity multiplier.
+| Calculated from <code>.vpdp</code> Speed Sensitivity (see below)
+|-
+| <code>G_T</code>
+| Static temperature-grip multiplier.
+| Calculated from <code>.vpdp</code> Static Friction Temperatures (Cold, Peak, Max) and Static Friction Grip; log-quadratic reconstruction
+|-
+| <code>G_(load,j)</code>
+| Directional load sensitivity multiplier.
+| Calculated from <code>.vpdp</code> Lat/Lon Load Sensitivity (Power, Offset)
+|-
+| <code>μ_(d,j)^eff</code>
+| Effective sliding friction after WLF, load and Speed Sensitivity scaling; before discrete pressure correction and viscosity.
+| Calculated
+|-
+| <code>μ_(s,j)^eff</code>
+| Effective static friction after static-temperature and load scaling.
+| Calculated
+|-
+| <code>μ_(t,j)</code>
+| Local friction coefficient at bristle release; t means threshold.
+| Calculated, effective-coefficient floor
+|-
+| <code>Δμ_(s,j)</code>
+| Additional static friction available above sliding friction. Δ means difference.
+| Calculated
+|}
+
+For the TSF calculation path, use the following distinction:
+
+<pre>μ_(d,j)^eff = μ_(d,j) × G_WLF × G_(load,j) × G_v</pre>
+
+<pre>μ_(s,j)^eff = μ_(s,j) × G_T × G_(load,j)</pre>
+
+<pre>μ_(t,j) = max(μ_(d,j)^eff,μ_(s,j)^eff)
+Δμ_(s,j) = max(0,μ_(s,j)^eff − μ_(d,j)^eff)</pre>
+
+For example, with Speed Sensitivity disabled, Lon Friction (Slide) = 0.5, WLF multiplier = 0.8 and longitudinal load multiplier = 0.9, the effective longitudinal sliding coefficient is <code>0.5 × 0.8 × 0.9 = 0.36</code>. The release threshold is the larger of the two effective coefficients, compared after applying the multipliers. With base static friction 0.5, sliding friction 1 and a constant static grip multiplier of 3, the release coefficient is 1.5; with grip multiplier 1 it is 1. With static friction 1, sliding friction 0.5 and grip multiplier 0.2, the release coefficient is 0.5. These observations establish that the comparison is made after temperature scaling, not on the raw file coefficients. With unequal lateral and longitudinal coefficients (static/sliding <code>1.6/0.8</code> and <code>1/0.5</code> respectively), active WLF and load sensitivity (powers −0.30 and −0.15, offsets 4000 N), and constant static temperature grip of 1, applying load sensitivity alone to static friction fits the partial-slip forces better than also multiplying it by WLF.
+
+[[File:WF1_longitudinal_friction.png|thumb|center|800px|Calculated pure longitudinal friction using 8 elements, unloaded radius 0.2875 m, vertical load 4000 N, vertical spring rate 300000 N/m, longitudinal stiffness 10000, Pressure Distribution Exponent = 2, zero bias and neutral temperature/load multipliers. Static coefficient changes the release behavior while all curves converge to the same sliding plateau.]]
+There is no general formula for peak friction that depends only on the two base coefficients. In a fully sliding, pure-axis tire with <code>n=2</code>, eight elements, neutral multipliers and no viscosity, the measured plateau is <code>1.0078125 × μ_d</code>. Here μd is the base sliding coefficient in the selected axis. The small correction comes from the discretized pressure distribution, not an additional temperature factor.
+
+<span id="speed-sensitivity"></span>
+=== Speed Sensitivity ===
+
+'''Sliding-friction law confirmed in the TSF branch.''' Speed Sensitivity uses the magnitude of the actual sliding velocity, not vehicle travel speed or a single directional speed.
+
+<pre>v_s = sqrt(v_x^2 + v_y^2)
+G_v = 1 / (1 + S × v_s)</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>S</code>
+| Speed Sensitivity; inferred units s/m when velocity is in m/s.
+| <code>.vpdp</code> → Speed Sensitivity
+|-
+| <code>v_x,v_y</code>
+| Signed longitudinal and lateral sliding velocities, m/s.
+| Telemetry
+|-
+| <code>v_s</code>
+| Resultant sliding velocity, m/s.
+| Calculated
+|-
+| <code>G_v</code>
+| Dimensionless sliding-friction multiplier.
+| Calculated
+|}
+
+For nonnegative S, this multiplier starts at one, falls continuously with sliding speed, and reaches one-half when <code>v_s = 1/S</code> (for <code>S &gt; 0</code>). Setting S to zero disables this effect. Coefficients 0.0005, 0.0025 and 0.02 were recovered from fully sliding forces to approximately floating-point precision. At <code>S = 0.02</code> and 20 m/s sliding speed, the multiplier is <code>1/1.4 ≈ 0.714286</code>. At 50 m/s it is 0.5. No abrupt cutoff was observed in the tested range. The static release coefficient is best modeled without directly applying this multiplier, although partial-slip evidence is less decisive than fully sliding evidence. Apply it to TSF sliding friction before integrating pressure or adding viscosity; the heating model also needs the reduced sliding coefficient.
+
+[[File:WF1_speed_sensitivity.png|thumb|center|800px|Speed Sensitivity calculated from the reciprocal law; open markers show binned estimates from fully sliding tire forces with base sliding coefficient 0.5, pressure exponent 2 and neutral WLF/load effects.]]
+<span id="friction-curve-staticslide-peak-grip-at-vel-h-n"></span>
+=== Friction Curve Static/Slide (Peak Grip, At Vel, H, N) ===
+
+'''Direct slip-speed static/sliding curves and directional scaling strongly supported in the tested domain.''' This is a separate calculation path, rather than a WLF multiplier added to the TSF model. It resembles a logarithmic Gaussian friction curve with a nonlinear velocity transformation. Use the actual resultant sliding speed in m/s, without a WLF shift.
+
+<pre>x = v_s / V_p
+z = x + N_c × exp(-x)</pre>
+
+<pre>C(v_s) = μ_0 + (μ_p − μ_0) × exp[-(H_c × log10(z))^2]</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>v_s</code>
+| Resultant sliding velocity, m/s.
+| Calculated
+|-
+| <code>V_p</code>
+| Positive reference velocity, m/s.
+| <code>.vpdp</code> → Friction Curve Static or Slide → At Vel
+|-
+| <code>μ_0</code>
+| Baseline lateral friction coefficient, static or sliding as appropriate.
+| <code>.vpdp</code> → Lat Friction Static or Slide
+|-
+| <code>μ_p</code>
+| Theoretical extremum coefficient (not necessarily attained).
+| <code>.vpdp</code> → corresponding Peak Grip
+|-
+| <code>H_c</code>
+| Width parameter; larger absolute H makes the log-space curve narrower.
+| <code>.vpdp</code> → corresponding H
+|-
+| <code>N_c</code>
+| Dimensionless velocity-transform parameter; not the number of bristles N.
+| <code>.vpdp</code> → corresponding N
+|-
+| <code>x,z</code>
+| Dimensionless normalized and transformed velocities.
+| Calculated
+|-
+| <code>C(v_s)</code>
+| Velocity-dependent friction coefficient before directional scaling and pressure integration.
+| Calculated
+|}
+
+The exponential function exp uses Euler’s number e. For <code>0 ≤ N_c ≤ 1</code>, the equation can reach the configured extremum at a nonnegative solution of <code>x + N_c × exp(-x) = 1</code>. For <code>N_c&gt;1</code>, the minimum transformed velocity occurs at <code>x = ln(N_c)</code>, with <code>z = 1 + ln(N_c)&gt;1</code>; the configured Peak Grip is then not reached (for nonzero H and unequal base and peak). The closest approach occurs at <code>v_s = V_p × ln(N_c)</code>. This is why At Vel is a velocity scale, not necessarily the actual peak velocity. At zero speed and <code>N=0</code>, log10 is undefined; the mathematical limit for nonzero H is the baseline. Exact engine guards for zero At Vel, zero H or other degenerate inputs require further testing.
+
+For Lat Friction Slide = 0.5, <code>Slide Peak Grip = 0.8</code>, <code>At Vel = 3</code>, <code>H = 5</code>, <code>N = 0.8</code>, the extremum occurs near 1.585 m/s and is 0.8. Increasing At Vel to 12 moves it to about 6.34 m/s. Changing N to 2 with <code>At Vel = 3</code> moves it near 2.079 m/s and reduces the attainable peak to about 0.581. If Peak Grip is below the baseline, the curve instead creates a grip dip. A zero Slide Peak Grip in the active branch can produce almost zero sliding friction at the extremum.
+
+[[File:WF1_alternative_friction_curves.png|thumb|center|800px|DSSF lateral sliding coefficient for base friction 0.5, with static Peak Grip positive. Lines show the reconstructed law on linear and logarithmic velocity axes. Open markers show binned coefficients inferred from combined sliding, after removing directional load scaling and the eight-bristle pressure correction.]]
+[[File:WF1_DSSF_Slide_Parameter_Sweeps.png|thumb|center|900px|DSSF coefficient before directional scaling and pressure integration. Reference: <code>Lat Friction Slide = 0.5</code>; <code>Slide Peak Grip/At Vel/H/N = 0.8/3/5/0.8</code> (At Vel in m/s). Only the plotted parameter varies. <code>Static Peak Grip = 1.4</code> in the spreadsheet comparison; any positive Static Peak Grip keeps DSSF enabled. A zero Slide Peak Grip produces a dip, not a disabled sliding curve.]]
+[[File:WF1_DSSF_Static_Parameter_Sweeps.png|thumb|center|900px|DSSF static coefficient before directional scaling. Reference: <code>Lat Friction Static = 1</code>; <code>Static Peak Grip/At Vel/H/N = 1.4/12/2/1.5</code> (At Vel in m/s). Only the plotted parameter varies. Static Peak Grip stays positive in every curve; setting it to zero changes the friction branch to TSF.]]
+[[File:WF1_DSSF_Whole_Tire_Sweeps.png|thumb|center|900px|Pure longitudinal DSSF local solver, neutral load sensitivity; <code>Lon Friction Static/Slide = 1/1</code>; 8 midpoint elements; <code>kx = 10 MN/m²</code>; <code>Fz = 4000 N</code>; <code>R = 0.2875 m</code>; <code>vertical spring rate = 300000 N/m</code>; <code>n = 2; b = 0</code>. Slip speed = 20 × absolute slip ratio (m/s). Fixed static curve: <code>Lat Friction Static = 1</code>; <code>Static Peak Grip/At Vel/H/N = 1.4/12/2/1.5</code>. Reference slide curve: <code>Lat Friction Slide = 0.5</code>; <code>Slide Peak Grip/At Vel/H/N = 0.8/3/5/0.8</code> (At Vel in m/s for both curves). Only the plotted slide parameter varies; Static Peak Grip remains positive.]]
+
+<span id="activation-and-relationship-to-temperature-shifted-friction"></span>
+==== Activation and relationship to Temperature Shifter Friction ====
+
+{| class="wikitable"
+|-
+! style="text-align: right;"| Static Peak Grip
+! style="text-align: right;"| Slide Peak Grip
+! Observed branch
+|-
+| style="text-align: right;"| 0
+| style="text-align: right;"| 0
+| Temperature Shifter Friction (TSF) model
+|-
+| style="text-align: right;"| 0
+| style="text-align: right;"| 0.8
+| TSF model
+|-
+| style="text-align: right;"| 1.4
+| style="text-align: right;"| 0
+| DSSF model; <code>Slide Peak Grip = 0</code> creates a dip
+|-
+| style="text-align: right;"| 1.4
+| style="text-align: right;"| 0.8
+| DSSF model
+|}
+
+Positive Static Friction Curve Peak Grip activates both DSSF curves. Slide Peak Grip alone does not. WLF, static-temperature and Speed Sensitivity terms are bypassed. Pressure and local release remain active. Changing only Static At Vel/H/N while holding Peak Grip fixed at <code>1.4</code> (resulting Static Peak Grip/At Vel/H/N = <code>1.4/12/2/1.5</code>) supports the static velocity law.
+
+The effective directional sliding coefficients below are supported by independent lateral (<code>0.7/0.3</code>) and longitudinal (<code>1.6/0.9</code>) static/sliding base coefficient variations, not only the earlier matched-axis baseline.
+
+<pre>μ_(d,y)^eff = C_d(v_s) × G_(load,y)</pre>
+
+<pre>μ_(d,x)^eff = C_d(v_s) × μ_(d,x) × G_(load,x)^2</pre>
+
+The same directional equations apply to the static curve C_s with its own lateral static baseline and longitudinal static coefficient. Directional base coefficient variations and independent static At Vel/H/N changes strongly support both laws: μs,y=C_s Gy and μs,x=C_s μs,x Gx². The pressure multiplier is applied once at integration.
+
+<span id="parameter-reference-base-and-direct-slip-speed-friction"></span>
+=== Parameter reference — base and Direct Slip Speed Friction ===
+
+<span id="lat-friction-static"></span>
+==== Lat Friction — Static ====
+
+TSF base static coefficient; DSSF static curve baseline.
+
+<span id="lat-friction-slide"></span>
+==== Lat Friction — Slide ====
+
+TSF base sliding coefficient; DSSF sliding curve baseline.
+
+<span id="lon-friction-static"></span>
+==== Lon Friction — Static ====
+
+TSF longitudinal base; DSSF longitudinal static directional scale.
+
+<span id="lon-friction-slide"></span>
+==== Lon Friction — Slide ====
+
+TSF longitudinal base; DSSF longitudinal sliding directional scale.
+
+<span id="friction-curve-static-peak-grip"></span>
+==== Friction Curve Static — Peak Grip ====
+
+Positive selects DSSF; zero selects TSF.
+
+<span id="friction-curve-static-at-vel"></span>
+==== Friction Curve Static — At Vel ====
+
+Static velocity scale, m/s; not necessarily peak speed.
+
+<span id="friction-curve-static-h"></span>
+==== Friction Curve Static — H ====
+
+Static log-space width parameter.
+
+<span id="friction-curve-static-n"></span>
+==== Friction Curve Static — N ====
+
+Static nonlinear velocity-transform parameter.
+
+<span id="friction-curve-slide-peak-grip"></span>
+==== Friction Curve Slide — Peak Grip ====
+
+Sliding extremum coefficient; zero is a valid dip in DSSF.
+
+<span id="friction-curve-slide-at-vel"></span>
+==== Friction Curve Slide — At Vel ====
+
+Sliding velocity scale, m/s.
+
+<span id="friction-curve-slide-h"></span>
+==== Friction Curve Slide — H ====
+
+Sliding log-space width parameter.
+
+<span id="friction-curve-slide-n"></span>
+==== Friction Curve Slide — N ====
+
+Sliding nonlinear velocity-transform parameter.
+
+<span id="temperature"></span>
+== Temperature ==
+
+TSF uses temperature in the static and sliding coefficient laws. DSSF bypasses both grip submodels, not the thermal state equations.
+
+<span id="static-friction-temperatures-cold-peak-max-and-static-friction-grip"></span>
+=== Static Friction Temperatures (Cold, Peak, Max) and Static Friction Grip ===
+
+'''Log-quadratic interpolation strongly supported; effective-coefficient comparison confirmed.''' The temperature coordinates are in degrees Celsius. The grip values are dimensionless multipliers of the base static friction coefficient, not additions to the sliding coefficient. Surface (tread) temperature is the supported input. Setting all three grip values to 1 removes the static-temperature scaling. Constant-grip configurations show that the game multiplies the full static coefficient, rather than multiplying only the static-minus-sliding difference.
+
+The curve is quadratic in the logarithm of grip, not quadratic in grip itself. For the cold side, between Cold and Peak Temperature:
+
+<pre>u_c = (T_p − T_s) / (T_p − T_c)
+G_T = G_p × (G_c / G_p)^(u_c^2)</pre>
+
+For the hot side, between Peak and Max Temperature:
+
+<pre>u_m = (T_s − T_p) / (T_m − T_p)
+G_T = G_p × (G_m / G_p)^(u_m^2)</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>T_s</code>
+| Current surface (tread) temperature, °C.
+| Telemetry: TreadTemperature
+|-
+| <code>T_c,T_p,T_m</code>
+| Cold, Peak and Max temperature coordinates, °C.
+| <code>.vpdp</code> → Static Friction Temperatures (Cold, Peak, Max)
+|-
+| <code>G_c,G_p,G_m</code>
+| Grip multiplier at each of those temperatures, dimensionless.
+| <code>.vpdp</code> → Static Friction Grip (Cold, Peak, Max entries)
+|-
+| <code>u_c,u_m</code>
+| Normalized temperature distance from the peak on the cold/hot side, 0 at the peak and 1 at the respective endpoint.
+| Calculated; dimensionless
+|-
+| <code>G_T</code>
+| Grip multiplier at current tread temperature.
+| Calculated; dimensionless
+|}
+
+For strictly positive grip knots, the log-quadratic law clamps to the endpoint outside the range and meets the configured Peak Grip. Tests with Cold/Peak/Max grip = <code>0.25/2/0.75</code> at 50 °C and <code>0.25/0.5/0.75</code> at 87.5 °C support the generalized law with nonunit Peak Grip. A controlled Cold/Peak/Max grip = <code>0/1/0</code> repeat at a 75 °C target rules out the former zero-interior interpretation near the peak: at 74.99749 °C the release coefficient is consistent with 1. Exact behavior far from the peak and zero Peak Grip remain unresolved. The Excel model uses an illustrative, editable positive interpolation floor (default 1e−12) only at zero-valued knots, with exact knot values preserved; this is not a measured game constant.
+
+For example, use static temperature knots = <code>25/75/100 °C</code> and Cold/Peak/Max grip = <code>0.25/1/0.75</code>. At 50 °C, the normalized cold-side distance is <code>(75−50)/(75−25) = 0.5</code>. The multiplier is <code>1 × 0.25^(0.5²) ≈ 0.707107</code>. This is different from ordinary quadratic interpolation, which would give 0.8125. With static friction 1, sliding friction 0.1, neutral WLF/load scaling and friction heating disabled, fixed tread temperatures provide the following inferred release coefficients (the temperature multiplier is equal to the release coefficient here, because it exceeds 0.1):
+
+{| class="wikitable"
+|-
+! style="text-align: right;"| Tread temperature (°C)
+! style="text-align: right;"| Inferred static grip (approx.)
+! style="text-align: right;"| Log-quadratic equation
+|-
+| style="text-align: right;"| 37.5
+| style="text-align: right;"| 0.459
+| style="text-align: right;"| 0.458502
+|-
+| style="text-align: right;"| 50
+| style="text-align: right;"| 0.707
+| style="text-align: right;"| 0.707107
+|-
+| style="text-align: right;"| 62.5
+| style="text-align: right;"| 0.918
+| style="text-align: right;"| 0.917004
+|-
+| style="text-align: right;"| 87.5
+| style="text-align: right;"| 0.930
+| style="text-align: right;"| 0.930605
+|-
+| style="text-align: right;"| 93.75
+| style="text-align: right;"| 0.851
+| style="text-align: right;"| 0.850593
+|}
+
+The grip values are inferred from partial-sliding forces, not directly logged multipliers. The discrete bristle release criterion constrains the inferred coefficient to intervals; small differences in fitted values are not necessarily physically meaningful. The reconstructed curve also explains the behavior with lower and asymmetric grip endpoints.
+
+[[File:WF1_static_log_quadratic.png|thumb|center|800px|Log-quadratic reconstruction with Cold/Peak/Max grip = <code>0.25/1/0.75</code>; static temperature knots = <code>25/75/100 °C</code>. The dots are approximate grip inferred from fixed-temperature partial-sliding forces; the dashed line illustrates a separate example with effective sliding coefficient 0.5.]]
+[[File:WF1_TSF_Temperature_Parameter_Sweeps.png|thumb|center|900px|Illustrative TSF configuration: <code>Friction Curve Static Peak Grip = 0</code>. WLF example uses <code>T = 25 °C</code>; <code>C1 = −8.86</code>; <code>C2 = 51.5 K</code>; <code>X = 50 K</code>. One raised-cosine component: <code>Log10atv points = −3/−0.4/2</code>; <code>Grip = 0.3/1.3/0.5</code>; the other two components each have <code>Grip = 0/0/0</code>. <code>Static temperature knots = 25/75/100 °C</code>; reference <code>Cold/Peak/Max grip = 0.25/1/0.75</code>. Peak grip sweep: <code>0.25/0.5/0.75</code>, <code>0.25/1/0.75</code> and <code>0.25/2/0.75</code>; Cold and Max remain fixed. Friction comparison at <code>T = 50 °C</code> with neutral WLF for the static case; slip speed = 20 × absolute slip ratio (m/s) for the WLF case. All unspecified baseline brush parameters fixed.]]
+
+<span id="when-does-additional-static-friction-become-available"></span>
+==== When does additional static friction become available? ====
+
+The temperature grip changes the individual bristle release threshold, not the underlying elastic stiffness. The effective static coefficient can only increase the release threshold when it exceeds the effective sliding coefficient. For a positive base static coefficient and a positive load multiplier, the minimum required temperature grip in direction j is
+
+<pre>G_(required,j) = (μ_(d,j)^eff) / (μ_(s,j) × G_(load,j))</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning
+! Source
+|-
+| <code>j</code>
+| Direction index (x = longitudinal; y = lateral).
+| Direction convention
+|-
+| <code>μ_(d,j)^eff</code>
+| Sliding coefficient after WLF, load and speed scaling, before discrete pressure correction and viscosity.
+| Calculated from <code>.vpdp</code> Friction (Slide), WLF, Load Sensitivity and Speed Sensitivity
+|-
+| <code>μ_(s,j)</code>
+| Base static coefficient.
+| <code>.vpdp</code> → Lat/Lon Friction (Static, Slide), Static entry
+|-
+| <code>G_(load,j)</code>
+| Directional load multiplier.
+| Calculated from <code>.vpdp</code> Lat/Lon Load Sensitivity
+|-
+| <code>G_(required,j)</code>
+| Minimum grip threshold; additional static friction is available strictly above this value.
+| Calculated; dimensionless
+|}
+
+If WLF, load sensitivity and Speed Sensitivity are neutral, static friction is 1 and sliding friction is 0.5, then the required grip is 0.5. For the illustrated curve with positive endpoints, the cold-side crossing is at approximately 39.64 °C and the hot-side endpoint is already above the threshold. In an actual operating-point sweep WLF may itself change with temperature and sliding speed, so this crossing is not necessarily a fixed tire temperature. When base static friction is zero, no positive temperature multiplier can add static grip. This diagnostic is not a prediction of the whole-tire peak coefficient; it describes the local release threshold.
+
+<span id="temperature-time-dependent-williamslandelferry-wlf-parameters"></span>
+=== Temperature-time dependent Williams–Landel–Ferry (WLF) parameters ===
+
+<span id="glass-transition-temperature-and-shift-factor"></span>
+==== Glass Transition Temperature and shift factor ====
+
+'''Strongly supported.''' WLF acts on the sliding coefficient in the tested brush configuration. The three master-curve contributions (Adhesion, Micro and Macro) are evaluated using the same actual resultant sliding speed, not independent directional speeds.
+
+<pre>v_s = sqrt(v_x^2 + v_y^2)</pre>
+
+<pre>ln(a_T) = C_1 × (T_s − T_g − X) / (C_2 + T_s − T_g)
+z = log10(v_s) + log10(a_T)</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>v_x,v_y</code>
+| Signed longitudinal and lateral sliding velocities, m/s; distinct from ground-relative travel speed.
+| Telemetry: LongitudinalSlipSpeed, LateralSlipSpeed
+|-
+| <code>v_s</code>
+| Resultant sliding speed, m/s; s here means sliding speed.
+| Calculated from both velocities
+|-
+| <code>T_s</code>
+| Current tread temperature, °C.
+| Telemetry
+|-
+| <code>T_g</code>
+| Glass transition temperature, °C (−26 °C in example).
+| <code>.vpdp</code> → Glass Transition Temperature
+|-
+| <code>C_1</code>
+| Signed natural-log WLF constant (−8.86), dimensionless.
+| Model constant, not an independently editable <code>.vpdp</code> field in this reconstruction
+|-
+| <code>C_2</code>
+| WLF denominator temperature constant (51.5 °C or K difference).
+| Model constant
+|-
+| <code>X</code>
+| Offset above Tg where shift equals 1 (50 °C or K difference).
+| Model constant
+|-
+| <code>a_T</code>
+| Horizontal shift factor, dimensionless.
+| Calculated
+|-
+| <code>z</code>
+| Base-10 logarithm of shifted sliding speed expressed numerically in m/s.
+| Calculated; compare to Log10atv control points
+|}
+
+Here ln is the natural logarithm (base <code>e ≈ 2.71828</code>), log₁₀ is the base-ten logarithm, and the logarithmic speed uses the numerical speed in m/s. The signed <code>C_1</code> in this form is not the conventional positive base-10 WLF constant. Temperature differences can be evaluated in Celsius or Kelvin as long as both temperatures are expressed in the same scale. The reference temperature is <code>T_g + X</code>, where <code>a_T = 1</code>. Evaluate <code>log10(a_T) = ln(a_T)/ln(10)</code> rather than using the natural logarithm directly as a base-10 shift. At zero speed the logarithm is undefined; the exact game’s low-speed and singular-denominator guards are not established. The figures and fitting use positive speeds and the tested temperature domain.
+
+<span id="sliding-adhesionmicromacro-points-log10atv-and-grip"></span>
+==== Sliding Adhesion/Micro/Macro Points (Log10atv) and Grip ====
+
+Each component has three x control points <code>z_0,z_1,z_2</code> (low, middle and high shifted logarithmic speeds) and three y grip values <code>g_0,g_1,g_2</code> (the grip at those points). The x coordinates are logarithms of the shifted sliding speed, not linear m/s. Between adjacent points, the following raised-cosine interpolation is strongly supported:
+
+<pre>u = (z − z_i) / (z_(i + 1) − z_i)
+g(z) = g_i + (g_(i + 1) − g_i) × (1 − cos(π × u)) / 2</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>z_i,z_(i + 1)</code>
+| Adjacent logarithmic velocity control points; i is the point index.
+| <code>.vpdp</code> → Sliding Adhesion/Micro/Macro Points (Log10atv)
+|-
+| <code>g_i,g_(i + 1)</code>
+| Grip values at the adjacent control points, dimensionless.
+| <code>.vpdp</code> → Sliding Adhesion/Micro/Macro Grip
+|-
+| <code>u</code>
+| Fractional progress through the selected interval, 0 to 1.
+| Calculated
+|-
+| <code>g(z)</code>
+| Interpolated component grip at shifted coordinate z.
+| Calculated
+|-
+| <code>π</code>
+| Circle constant, approximately 3.14159; cosine argument in radians.
+| Mathematical constant
+|}
+
+For the working implementation, clamp outside the endpoint range to the endpoint value. Sum the three component values:
+
+<pre>G_WLF = g_adhesion + g_micro + g_macro</pre>
+
+The three terms in the sum are the calculated Adhesion, Micro and Macro grip contributions; none is a separate speed or a product. RMSE means root mean square error.
+
+With viscosity disabled and the master-curve parameters shown below, the resultant-speed cosine model gave a friction-vector RMSE of approximately 0.0000695 compared with 0.00146 for smoothstep and 0.00418 for independent directional cosine evaluation (572 selected fully sliding samples). With Viscous Force = 0.02 and Max Viscous Force = 0.25, observations also support adding viscosity separately, rather than evaluating it at the temperature-shifted speed or multiplying it by WLF.
+
+The following master-curve parameters illustrate the WLF response at a Glass Transition Temperature of −26 °C.
+
+{| class="wikitable"
+|-
+! Component
+! Log10atv points
+! Grip values
+|-
+| Adhesion
+| <code>−9.2/−3.9/−0.8</code>
+| <code>0.025/0.25/0.025</code>
+|-
+| Micro
+| <code>−3.9/−0.8/3.5</code>
+| <code>0.075/0.8/0.075</code>
+|-
+| Macro
+| <code>−0.8/3.5/10</code>
+| <code>0.05/0.45/0.275</code>
+|}
+
+[[File:WF1_WLF_curves.png|thumb|center|800px|Calculated WLF multiplier using the listed adhesion, micro and macro control points (Tg = −26 °C). The curve at 24 °C is unshifted. These are computed master-curve evaluations, not a telemetry scatter plot.]]
+For a neutral research profile set the total of the three grip components to a constant 1 at all control points; for example <code>Sliding Adhesion Grip = 0/0/0</code>; <code>Sliding Micro Grip = 1/1/1</code>; <code>Sliding Macro Grip = 0/0/0</code>. This keeps the sliding coefficient independent of WLF while identifying other parameters. Temperature grip and WLF are separate mechanisms.
+
+<span id="example-combined-temperature-dependent-friction-curves"></span>
+==== Example combined temperature-dependent friction curves ====
+
+The three charts below use the same local eight-bristle pure-longitudinal model with vertical load 4000 N, travel speed 20 m/s, unloaded radius 0.2875 m, spring rate 300000 N/m, longitudinal stiffness 10000, exponent 2, base static friction 1, base sliding friction 0.5, zero bias and viscosity disabled. Static grip uses Cold/Peak/Max grip = <code>0.25/1/0.75</code>; static temperature knots = <code>25/75/100 °C</code>; WLF uses Glass Transition Temperature −26 °C and the control points described above. Load and speed sensitivity are neutral. They illustrate the TSF branch only. Each swept slip ratio uses its own sliding velocity estimate for steady-state rolling. The discrete jumps are a feature of the finite element calculation, not measured noise. The curves are calculated examples, not additional recorded driving measurements.
+
+[[File:WF1_Friction_Temperature_Examples.png|thumb|center|800px|Static-temperature effect only, WLF effect only, and both effects combined at several tread temperatures.]]
+[[File:WF1_Static_WLF_Multiplier_Examples.png|thumb|center|800px|The static-temperature multiplier and WLF grip curves for the same example settings.]]
+<span id="parameter-reference-temperature"></span>
+=== Parameter reference — temperature ===
+
+<span id="static-friction-temperatures-cold-peak-max"></span>
+==== Static Friction Temperatures — Cold, Peak, Max ====
+
+Temperature coordinates in °C for the static-grip curve. Order Cold &lt; Peak &lt; Max.
+
+<span id="static-friction-grip-cold-peak-max"></span>
+==== Static Friction Grip — Cold, Peak, Max ====
+
+Dimensionless multipliers at the three temperature knots; all 1 is neutral. Zero endpoints have unverified interior behavior.
+
+<span id="glass-transition-temperature-tg"></span>
+==== Glass Transition Temperature (Tg) ====
+
+Rubber reference temperature in °C; convert to Kelvin where required by the WLF expression.
+
+<span id="sliding-adhesion-points-and-grip"></span>
+==== Sliding Adhesion Points and Grip ====
+
+Three log10(aT·v) coordinates and their three dimensionless grip values.
+
+<span id="sliding-micro-points-and-grip"></span>
+==== Sliding Micro Points and Grip ====
+
+Three coordinates and grip values for the micro contribution.
+
+<span id="sliding-macro-points-and-grip"></span>
+==== Sliding Macro Points and Grip ====
+
+Three coordinates and grip values for the macro contribution. The three contributions are summed.
+
+<span id="lat-lon-load-sensitivity-power-offset"></span>
+== Lat &amp; Lon Load Sensitivity (Power, Offset) ==
+
+'''Confirmed for sliding friction in tested range.''' The normalized multiplier is evaluated separately in the longitudinal and lateral directions:
+
+<pre>G_(load,j) = (1 + F_z / (F_(offset,j)))^(p_j)</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>F_z</code>
+| Normal load on one tire, N.
+| Telemetry: VerticalLoad; not vehicle mass
+|-
+| <code>p_j</code>
+| Directional power exponent, dimensionless.
+| <code>.vpdp</code> → Lon/Lat Load Sensitivity (Power, Offset), Power
+|-
+| <code>F_(offset,j)</code>
+| Directional offset/reference load, N.
+| <code>.vpdp</code> → Lon/Lat Load Sensitivity (Power, Offset), Offset
+|-
+| <code>G_(load,j)</code>
+| Normalized load multiplier, dimensionless.
+| Calculated; j selects x or y
+|}
+
+The Power is the exponent; Offset is a reference load in newtons. This is equivalent to dividing <code>(F_z + F_offset)^p</code> by <code>F_offset^p</code>. It requires a positive offset for the usual real-valued evaluation. Power 0 gives multiplier 1. Negative powers make friction coefficient decrease with load, even while the available total force generally increases. With Power = −0.15 longitudinal and −0.30 lateral, and Offset = 4000 N in both directions, the inferred multipliers follow this equation. The fit of inferred directional sliding multipliers was close to floating-point precision. Combined WLF, load-sensitivity and viscosity measurements also support applying the load multiplier to the static release coefficient.
+
+[[File:WF1_load_sensitivity.png|thumb|center|800px|Calculated normalized load-sensitivity curves at several powers and offset 4000 N.]]
+<span id="lat-load-sensitivity-power-and-offset"></span>
+=== Lat Load Sensitivity — Power and Offset ===
+
+Gy = (1 + Fz/Offset)^Power. Offset positive, zero power neutral.
+
+<span id="lon-load-sensitivity-power-and-offset"></span>
+=== Lon Load Sensitivity — Power and Offset ===
+
+Gx = (1 + Fz/Offset)^Power; DSSF uses Gx squared for longitudinal friction.
+
+<span id="local-anisotropic-brush-solver"></span>
+== Local anisotropic brush solver ==
+
+'''Strongly supported in the near-rigid, low-camber domain.''' For the contact elements defined above, the elastic demands in the tested sign convention are
+
+<pre>e_(x,i) = k_x × κ × (a − x_i) × Δx
+e_(y,i) = -k_y × sin(α) × (a − x_i) × Δx</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>e_(x,i),e_(y,i)</code>
+| Elastic longitudinal and lateral force demand of element i, N.
+| Calculated
+|-
+| <code>κ</code>
+| Signed longitudinal slip ratio, dimensionless.
+| Telemetry: SlipRatio
+|-
+| <code>α</code>
+| Signed lateral slip angle, radians in the equation.
+| Telemetry: SlipAngleRad
+|-
+| <code>k_x,k_y</code>
+| Distributed stiffness, N/m².
+| Calculated from <code>.vpdp</code> stiffness curves
+|-
+| <code>a,x_i,Δx</code>
+| Half contact length, element center position and element length, all m.
+| Calculated from contact length and element index
+|}
+
+The reported model slip ratio and angle are used here; they may already include relaxation. The angle must be in radians in the sine calculation. The demand is not computed from the normalized sliding-velocity vector.
+
+Test each element’s local release ellipse:
+
+<pre>((e_(x,i)) / (μ_(t,x) × F_(z,i)))^2 + ((e_(y,i)) / (μ_(t,y) × F_(z,i)))^2 ≤ 1</pre>
+
+In the release inequality, <code>μ_(t,x)</code> and <code>μ_(t,y)</code> are the calculated local static release thresholds from the Friction section. <code>F_(z,i)</code> is the normal load of this element (N), not the total tire load. Each denominator is a local force limit (N). A result at or below 1 means sticking; a result above 1 means sliding.
+
+If the element adheres, use its elastic demand as force. Otherwise, compute the sliding force from the actual velocity direction using the separate axis coefficients:
+
+<pre>F_(x,i) = F_(z,i) × μ_(d,x)^eff × v_x / v_s
+F_(y,i) = -F_(z,i) × μ_(d,y)^eff × v_y / v_s</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>F_(x,i),F_(y,i)</code>
+| Longitudinal and lateral force of element i, N.
+| Calculated
+|-
+| <code>μ_(d,x)^eff,μ_(d,y)^eff</code>
+| Effective directional sliding coefficients, excluding pressure correction and viscosity.
+| Calculated from active friction branch, directional load sensitivity and any applicable Speed Sensitivity
+|-
+| <code>v_x,v_y,v_s</code>
+| Signed directional and resultant sliding speeds, m/s.
+| Telemetry / calculated resultant
+|}
+
+This describes a candidate local solver at a nonzero sliding speed and positive local thresholds. Zero local load, zero friction threshold and zero velocity require numerical guards; exact game guards are not recovered. Finally sum each direction and add viscosity to lateral force only:
+
+<pre>F_x = sum(i, F_(x,i))
+F_y = sum(i, F_(y,i)) + F_(y,v)</pre>
+
+Here <code>F_x</code> and <code>F_y</code> are the total longitudinal and lateral tire forces (N). <code>F_(y,v)</code> is the additional viscosity force (N); the sum runs over every element.
+
+[[File:WF1_local_release.png|thumb|center|800px|Illustration of the local release ellipse for static coefficients 1 and 1.6 and the corresponding sliding ellipse for 0.5 and 0.8. The sliding vector need not point along the original elastic demand.]]
+For fully sliding tires this reduces to <code>F_x = F_z × P_(n,N) × μ_(d,x)^eff × v_x / v_s</code> and <code>F_y = -F_z × P_(n,N) × μ_(d,y)^eff × v_y / v_s + F_(y,v)</code>. Measurements with equal sliding coefficients of 1, and with unequal longitudinal/lateral sliding coefficients of <code>0.5/0.8</code> (lateral stiffness 5000 or 10000, longitudinal stiffness 10000), show extremely close agreement for combined sliding. In partial sliding, the local ellipse outperformed maximum-axis and sum-of-axes release criteria. An overall friction ellipse is useful as a reference but is not the same as the actual local force calculation.
+
+<span id="viscosity-viscous-force-and-max-viscous-force"></span>
+== Viscosity — Viscous Force and Max Viscous Force ==
+
+'''Confirmed in full sliding; strongly supported in partial sliding.''' Viscosity acts as an additional lateral force. It depends on actual signed lateral sliding speed, not slip angle directly, vehicle speed alone, or the temperature-shifted WLF velocity. Let <code>C_v</code> denote Viscous Force and <code>M_v ≥ 0</code> denote Max Viscous Force.
+
+Using the measured WF1 telemetry force signs:
+
+<pre>Δμ_(y,v) = -clamp(C_v × v_y,-M_v,+M_v)
+F_(y,v) = F_z × Δμ_(y,v)</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>C_v</code>
+| Signed viscosity slope, effectively s/m when sliding velocity is in m/s.
+| <code>.vpdp</code> → Viscous Force
+|-
+| <code>M_v</code>
+| Nonnegative maximum absolute added friction coefficient.
+| <code>.vpdp</code> → Max Viscous Force
+|-
+| <code>v_y</code>
+| Signed lateral sliding speed, m/s.
+| Telemetry: LateralSlipSpeed
+|-
+| <code>F_z</code>
+| Tire normal load, N.
+| Telemetry: VerticalLoad
+|-
+| <code>Δμ_(y,v)</code>
+| Signed lateral friction addition; v identifies viscosity.
+| Calculated
+|-
+| <code>F_(y,v)</code>
+| Viscous lateral force, N.
+| Calculated
+|}
+
+Here clamp(value, lower, upper) restricts value to the interval between lower and upper. For example, <code>0.02 × 8 m/s</code> gives an added friction magnitude of 0.16, below a cap of 0.25.
+
+Positive values resist lateral sliding, negative values reduce the resisting contribution. With pure lateral sliding, the magnitude added in the direction opposing lateral slip is <code>clamp(C_v × &#124;v_y&#124;,-M_v,+M_v)</code>. The saturation speed is <code>M_v/&#124;C_v&#124;</code> for nonzero <code>C_v</code>. The term is added '''after''' local sliding-force projection in both TSF and DSSF; it is not multiplied by pressure correction, WLF or load sensitivity, and does not directly add longitudinal force. Measurements with Viscous Force = +0.02 and −0.02 at Max Viscous Force = 0.25, and with +0.04 at a cap of 0.1, validate both slope and saturation. Partial-slip fitting favors adding the full term rather than multiplying it by the fraction of sliding elements. Its exact contribution to aligning moment remains unverified.
+
+[[File:WF1_viscosity_measured.png|thumb|center|800px|Measured viscosity residual after removing the baseline sliding projection. Dots are selected raw samples with Viscous Force = ±0.02 and Max Viscous Force = 0.25, and Viscous Force = +0.04 with Max Viscous Force = 0.1; lines are the clamp equation. The median residual-to-model errors for these selections are around 4–6 × 10⁻⁸ friction units.]]
+Example: with <code>n=2</code>, eight elements, base sliding coefficient 0.5 and neutral multipliers, the full-slide coefficient is 0.50390625. A Viscous Force of +0.02 and cap 0.25 gives pure lateral friction of 0.75390625 at or above 12.5 m/s lateral sliding speed. Changing the slope to −0.02 gives 0.25390625 at saturation. This example does not imply a universal bound on the total force during sticking or when other parameters vary.
+
+<span id="viscous-force"></span>
+=== Viscous Force ===
+
+Signed slope of additional lateral friction versus lateral sliding speed.
+
+<span id="max-viscous-force"></span>
+=== Max Viscous Force ===
+
+Positive magnitude of the symmetric saturation cap.
+
+<span id="moments-and-pneumatic-trail"></span>
+== Moments and pneumatic trail ==
+
+Using the research logger’s raw channel names and signs, the following relationships are strongly supported:
+
+{| class="wikitable"
+|-
+! Raw channel
+! Reconstructed relation
+|-
+| Mx
+| <code>F_z × C_rr</code>, using logged effective RollingResistance
+|-
+| My
+| <code>-F_x × R_l</code>, using actual loaded radius
+|-
+| Mz
+| <code>sum(i, x_i × F_(y,i))</code>, for the distributed brush contribution
+|}
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>M_x,M_y,M_z</code>
+| Raw moment channels, N·m; do not assume standard axis naming.
+| Telemetry / calculated
+|-
+| <code>C_rr</code>
+| Effective rolling-resistance moment arm, m as implied by Mx/Fz.
+| Raw RollingResistance telemetry; not the <code>.vpdp</code> Base, Velsq or Sa field itself
+|-
+| <code>F_z,F_x,F_y</code>
+| Normal, longitudinal and lateral tire forces, N.
+| Telemetry / calculated
+|-
+| <code>R_l</code>
+| Actual loaded radius, m.
+| Telemetry / geometry
+|-
+| <code>x_i,F_(y,i)</code>
+| Element center coordinate (m) and lateral element force (N).
+| Calculated
+|-
+| <code>t_p</code>
+| Pneumatic trail, m.
+| Calculated from −Mz/Fy
+|}
+
+Pneumatic trail can be reported as <code>-M_z/F_y</code> under the adopted convention, only when Fy is nonzero. Viscosity’s moment contribution and the full flexible/camber moment equations are not established. These are telemetry-channel identities, not a universal SAE or ISO naming convention.
+
+<span id="rolling-resistance-base-velsq-sa"></span>
+== Rolling Resistance (Base, Velsq, Sa) ==
+
+'''Base and Sa contributions strongly supported; angular damping term reconstructed.''' The logged RollingResistance quantity is an effective moment arm in the raw relation <code>M_x = F_z × C_rr</code>. Do not interpret it as a generic dimensionless rolling-resistance coefficient without checking the units and raw sign convention.
+
+Sa is related to the absolute slip angle in radians, with a speed-dependent activation. Define the resultant ground speed using TravelSpeed and lateral sliding velocity:
+
+<pre>V_g = sqrt(V_x^2 + v_y^2)
+G_rr = clamp((V_g − 8) / 4,0,1)</pre>
+
+<pre>ΔC_rr = S_a × &#124;α&#124; × G_rr</pre>
+
+Here clamp limits the first argument to the inclusive interval from 0 to 1. Sa has no contribution below 8 m/s (28.8 km/h), ramps linearly to 12 m/s (43.2 km/h) and is fully active above that speed. This fits measurements with Sa = 0.125 and 0.25 to near floating-point precision. Base = 0.013 is the ordinary base moment arm in these configurations.
+
+The full candidate moment under the raw WF1 signs is
+
+<pre>M_x = sgn(ω) × F_z × (C_0 + ΔC_rr) + 0.0001 × m × 9.81 × ω</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>V_x</code>
+| TravelSpeed, m/s.
+| Telemetry
+|-
+| <code>v_y</code>
+| Signed lateral sliding velocity, m/s.
+| Telemetry
+|-
+| <code>V_g</code>
+| Resultant ground speed, m/s.
+| Calculated
+|-
+| <code>G_rr</code>
+| Dimensionless Sa activation factor.
+| Calculated
+|-
+| <code>α</code>
+| Signed slip angle in radians.
+| Telemetry
+|-
+| <code>S_a</code>
+| Sa contribution per radian (moment-arm convention).
+| <code>.vpdp</code> → Rolling Resistance Sa
+|-
+| <code>C_0</code>
+| Base rolling-resistance moment arm, m in the observed equation.
+| <code>.vpdp</code> → Rolling Resistance Base
+|-
+| <code>ΔC_rr</code>
+| Additional Sa moment arm, m.
+| Calculated
+|-
+| <code>m</code>
+| Tire mass, kg.
+| <code>.vtif</code> / <code>.vtir</code> → Mass
+|-
+| <code>ω</code>
+| Signed wheel angular velocity, rad/s.
+| Telemetry
+|-
+| <code>F_z</code>
+| Vertical tire load, N.
+| Telemetry
+|-
+| <code>M_x</code>
+| Raw rolling-resistance moment channel, N·m.
+| Telemetry / calculated
+|-
+| <code>sgn</code>
+| Sign of the input (−1, 0 or +1).
+| Mathematical function
+|-
+| <code>0.0001 × 9.81</code>
+| Candidate mass/angular-speed normalization.
+| Fitted numerical product; gravity dependence not independently established
+|}
+
+The additional angular moment is proportional to mass and wheel angular velocity even with Velsq = 0. At mass 36 kg the coefficient fitted from several geometries is about 0.03531 N·m per rad/s; doubling mass to 72 kg gives about 0.07063. The candidate product reproduces these measurements, but interpreting 9.81 as the actual gravity value used by the game is unverified. Zero-speed and unloaded behavior of the complete moment equation need further isolation.
+
+For a 4000 N load, 5° slip angle, Sa = 0.125 and fully active speed gate, Sa adds <code>4000 × 0.125 × (5 × π/180) ≈ 43.63 N·m</code> to the moment magnitude. Base = 0.013 contributes another 52 N·m. A 36 kg tire rotating at 70 rad/s adds approximately 2.47 N·m through the angular term.
+
+[[File:WF1_rolling_resistance_sa.png|thumb|center|800px|Sa speed activation and calculated moment magnitudes for Base = 0.013, load 4000 N, mass 36 kg and 5° slip angle, assuming an effective radius of 0.2830556 m and near-free-rolling angular speed for illustration.]]
+[[File:WF1_rolling_resistance_mass.png|thumb|center|800px|Calculated angular damping moment for several masses. The 18, 36 and 72 kg coefficients are supported by measurements. At 18 and 72 kg with Base and Sa zero, the fitted coefficient matches 0.0001 within 0.03%.]]
+<span id="rolling-resistance-velsq-and-induced-drag-coeff"></span>
+=== Rolling Resistance Velsq and Induced Drag Coeff ===
+
+Velsq and Induced Drag produced no detectable extra contribution in tested TSF, TSS and DSSF configurations. They are omitted from the current reconstruction and deprioritized; no universal proof of engine inactivity is claimed.
+
+<span id="rolling-resistance-base"></span>
+=== Rolling Resistance Base ===
+
+Base moment arm, m; signed by wheel rotation.
+
+<span id="rolling-resistance-sa"></span>
+=== Rolling Resistance Sa ===
+
+Slip-angle term (angle in radians), gated between 8 and 12 m/s ground speed.
+
+<span id="tire-mass-contribution"></span>
+=== Tire mass contribution ===
+
+A common angular damping term, independent of Base and Sa. Mass is defined in .vtif/.vtir.
+
+<span id="thermal-friction-constant-and-operating-temperature"></span>
+== Thermal Friction Constant and Operating Temperature ==
+
+'''Strongly supported fitted model.''' The surface heating rate depends on directional sliding friction, vertical load, full contact length, width, the pressure integration correction and the absolute directional sliding velocities. Let <code>C_f</code> be Thermal Friction Constant, <code>T_s</code> tread temperature and <code>T_i</code> inner temperature:
+
+<pre>H = 0.8 × C_f × F_z × L × W × P_(n,N) × (μ_(d,x)^eff × &#124;v_x&#124; + μ_(d,y)^eff × &#124;v_y&#124;)</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>H</code>
+| Friction heating rate of tread, °C/s.
+| Calculated
+|-
+| <code>C_f</code>
+| Configured heating coefficient.
+| <code>.vpdp</code> → Thermal Friction Constant
+|-
+| <code>F_z,L</code>
+| Vertical load (N) and full contact length (m).
+| Telemetry: VerticalLoad, ContactLength
+|-
+| <code>W</code>
+| Tire width, m.
+| <code>.vtif</code> / <code>.vtir</code> → Width
+|-
+| <code>P_(n,N)</code>
+| Dimensionless midpoint pressure correction.
+| Calculated using <code>.vpdp</code> Pressure Distribution Exponent and element count
+|-
+| <code>μ_(d,x)^eff,μ_(d,y)^eff</code>
+| Effective longitudinal and lateral sliding friction (dimensionless), prior to pressure correction.
+| Calculated from <code>.vpdp</code> sliding friction, WLF, load sensitivity and Speed Sensitivity in the TSF branch
+|-
+| <code>v_x,v_y</code>
+| Signed sliding velocities, m/s; absolute values are used here.
+| Telemetry
+|-
+| 0.8
+| Fitted numerical normalization in this unit convention.
+| Model constant, not an editable BagEdit field; physical unit interpretation not established
+|}
+
+Use the coefficients before the discrete pressure correction (multiply by P only once). For example, with neutral WLF/load/speed multipliers, both sliding coefficients 0.5, eight bristles, exponent 2, width 0.197 m, load 4000 N, full contact length 0.173077 m, Thermal Friction Constant 0.025 and longitudinal/lateral sliding speeds 3 and 2 m/s, heating is <code>0.8 × 0.025 × 4000 × 0.173077 × 0.197 × 1.0078125 × (0.5 × 3 + 0.5 × 2) ≈ 6.87 °C/s</code>. Viscosity is excluded. The tests indicate heating depends on sliding friction even while some elements stick; it is not simply actual total frictional power. Exponent, width, spring-rate, mass, viscosity, and sliding-friction experiments support this structure. The normalization 0.8 is a fitted game-model constant, not a universal physical constant. With active WLF, unequal sliding friction (0.5 longitudinal and 0.8 lateral), load-sensitivity powers <code>−0.15/−0.30</code> and Viscous Force = 0.02 (cap 0.25), independent fits yielded values around 0.793–0.794, so a small discrepancy remains under combined effects.
+
+Temperature Shifter Friction heating includes Speed Sensitivity. DSSF mode bypasses Speed Sensitivity (tested at 0.02) and uses the effective DSSF sliding coefficients in this same heating law (air/inner transfer zero; Thermal Friction Constant 0.025 and 0.05). The midpoint correction still needs refinement; viscosity is excluded from heating.
+
+The Operating Temperature is the surface-profile thermal equilibrium target in the tested grounded conditions. With no sliding heat, the air term moves tread toward that target, whether the tread is hotter or colder. With Operating Temperature set to 75 °C and ambient air at 25 °C, the cooling-reference fit was close to 75 °C. For unloaded intervals at 25 °C, cooling continues and friction heating is zero. Whether a distinct ambient target always replaces the selected surface target in flight is not established by the current airborne data (the two targets were equal in those tests).
+
+The other transfer fields are in <code>.vtif</code> / <code>.vtir</code>. Together the candidate equations are:
+
+<pre>A = 1.4472 × W × C_a × (T_s − T_ref)
+I = 0.7236 × W × C_i × (T_s − T_i)</pre>
+
+<pre>dT_s/dt = H − A − I
+dT_i/dt = I</pre>
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>A</code>
+| Signed surface-to-reference heat transfer rate, °C/s. Positive removes heat from tread.
+| Calculated
+|-
+| <code>I</code>
+| Signed surface-to-inner heat transfer rate, °C/s. Positive warms inner tire.
+| Calculated
+|-
+| <code>C_a,C_i</code>
+| Configured air and inner transfer coefficients.
+| <code>.vtif</code> / <code>.vtir</code> → Thermal Air Transfer / Thermal Inner Transfer
+|-
+| <code>T_s,T_i</code>
+| Current tread and inner tire temperatures, °C.
+| Telemetry / simulated state
+|-
+| <code>T_ref</code>
+| Reference temperature, °C; Operating Temperature when grounded in tested conditions.
+| <code>.vpdp</code> → Operating Temperature (airborne target unresolved)
+|-
+| <code>dT_s/dt,dT_i/dt</code>
+| Rates of change of tread and inner temperature, °C/s.
+| Calculated
+|-
+| 1.4472, 0.7236
+| Fitted per-width transfer constants; produce rates in °C/s with width in metres.
+| Model constants, not separate BagEdit parameters
+|}
+
+<code>C_a</code> is Thermal Air Transfer and <code>C_i</code> is Thermal Inner Transfer. Rates are degrees Celsius per second with width in metres. Constants are fitted; their exact binary values are unknown. See the tire part reference for isolated transfer tests and examples.
+
+[[File:WF1_thermal_simulation.png|thumb|center|800px|Simulated temperatures using the fitted equations, with otherwise equal 197 and 394 mm tires. Constant slip heating lasts 12 seconds, then stops; cooling and inner exchange continue. This is a model illustration, not a recorded driving run.]]
+<span id="thermal-friction-constant"></span>
+=== Thermal Friction Constant ===
+
+Scales frictional heating; zero disables that source.
+
+<span id="operating-temperature"></span>
+=== Operating Temperature ===
+
+Tread air-transfer reference temperature for the selected surface profile; not a hard clamp.
+
+<span id="relaxation-lat-lon-elem"></span>
+== Relaxation (Lat, Lon, Elem) ==
+
+'''Directional effect confirmed; exact transient model unresolved.''' Increasing either Lat or Lon Relaxation individually from 0.2 to 0.8 makes the corresponding slip respond more slowly to kinematic input, consistent with a distance-dependent first-order lag. A useful candidate is <code>ds/dt = (&#124;V&#124;) / L_r × (s_target − s)</code>. The fitted lengths are not identical to the configured values in all tests. The low-speed guards, target-slip definitions and integration method are still uncertain. With Lat and Lon Relaxation both held at 0.2, changing Elem from 0.8 to 0.05 produced a difference in the agreement with the instantaneous local-bristle solver, but adding simple first-order smoothing to the final forces did not substantially improve the fit. Axle-specific conditions can also influence the comparison. Element Relaxation may affect an internal bristle state, but its actual role and integration method need further testing.
+
+{| class="wikitable"
+|-
+! Symbol
+! Meaning and units
+! Source / editable field
+|-
+| <code>s</code>
+| Current relaxed slip (ratio or angle, consistent units with target).
+| Dynamic state / telemetry
+|-
+| <code>s_target</code>
+| Instantaneous target kinematic slip.
+| Calculated from wheel motion; exact WF1 definition unresolved
+|-
+| <code>V</code>
+| Travel speed along the relaxation direction, m/s (candidate).
+| Telemetry
+|-
+| <code>L_r</code>
+| Candidate relaxation length, m.
+| Related to <code>.vpdp</code> Relaxation (Lat, Lon, Elem), Lat or Lon entry; exact scaling unresolved
+|-
+| <code>ds/dt</code>
+| Rate of slip change per second. Here t means time, s is the slip variable, not seconds.
+| Calculated
+|}
+
+[[File:WF1_relaxation_candidate.png|thumb|center|800px|Candidate first-order transient response, not an identified exact game integration scheme.]]
+<span id="relaxation-lat"></span>
+=== Relaxation Lat ===
+
+Candidate lateral response length.
+
+<span id="relaxation-lon"></span>
+=== Relaxation Lon ===
+
+Candidate longitudinal response length.
+
+<span id="relaxation-elem"></span>
+=== Relaxation Elem ===
+
+Element response parameter; exact law unresolved.
+
+<span id="other-parameters-slow-down-and-friction-boost"></span>
+== Other parameters — Slow Down and Friction Boost ==
+
+The exact action, activation conditions and units of Slow Down and Friction Boost remain unresolved. Keep them neutral for an isolation experiment and change them separately if studying them. Speed Sensitivity, the direct slip-speed curves and rolling resistance are described in their own sections above.
+
+<span id="slow-down"></span>
+=== Slow Down ===
+
+Exact operation unresolved.
+
+<span id="friction-boost"></span>
+=== Friction Boost ===
+
+Exact operation unresolved.
+
+<span id="summary-of-established-behavior-and-remaining-uncertainties"></span>
+== Summary of established behavior and remaining uncertainties ==
+
+{| class="wikitable"
+|-
+! Parameter or mechanism
+! Current understanding
+|-
+| Pressure Distribution Exponent
+| Bristle element midpoint integration.
+|-
+| Pressure Distribution Bias
+| Signed slip dependent bias.
+|-
+| Combined slip
+| Directional sliding projection and individual elliptical release; flexible-carcass coupling remains unresolved.
+|-
+| WLF
+| Resultant sliding speed and raised-cosine interpolation.
+|-
+| Load Sensitivity
+| Directional normalized power law for sliding and static friction.
+|-
+| Static Friction Grip
+| Log-quadratic interpolation for positive grip knots. Exact zero-interior law remains unresolved.
+|-
+| Viscosity
+| Additive, signed and capped lateral contribution; partial-sliding and aligning-moment details remain under investigation.
+|-
+| Thermal behavior
+| Width-dependent transfer and friction-weighted heating; exact normalization constants remain uncertain.
+|-
+| Effective Radius
+| One-third-deflection kinematic radius; B/D/E has no detectable effect in the separately tested branches.
+|-
+| Speed Sensitivity
+| TSF sliding/heating reciprocal multiplier; bypassed by DSSF.
+|-
+| Optimal Slipangle / Load Gain K
+| Both tread stiffness curves replaced; 1.5 numerator; Load Gain K bypassed when Optimal Slipangle is zero; Twist and Bend remain active.
+|-
+| Direct Slip Speed Friction curves
+| Modified log-Gaussian static and sliding laws; separate directional coefficient/load scaling; thermal state equations remain active.
+|-
+| Rolling Resistance
+| Base, Sa gate and mass/angular contribution; Velsq and Induced Drag omitted from the reconstruction.
+|-
+| Flexible carcass, camber and relaxation
+| Some effects identified; complete equations remain unresolved.
+|}
+
+These findings are based on controlled telemetry measurements rather than access to the physics engine source code. Measured figures are distinguished from calculated model illustrations. The equations describe the observed configurations and should not be assumed to cover untested parameter extremes or other model paths.
+
+Original [https://tads.me.uk/wfwiki/index.php?title=Vehicle_Physics_Tire_Dynamics_Profiles_%28%2A.vpdp%29 Vehicle Physics Tire Dynamics Profiles wiki page] supplied the parameter nomenclature and structure; its historical equations are not treated as validation. See also the companion general tire physics and front/rear tire part references.
+
+<span id="experimental-validation"></span>
+== Experimental validation ==
+
+<span id="controlled-parameter-variations-and-observed-behavior"></span>
+=== Controlled parameter variations and observed behavior ===
+
+* '''Target stiffness:''' At Optimal Slipangle 4° and Load Gain 0, the initial normalized longitudinal slope is approximately 21.45 with static friction changed to 2, sliding friction to 1, or pressure exponent to 1 or 4. With Optimal Slipangle 0 and Load Gain 1, the target branch is bypassed. Lateral stiffness reduced to 2000 leaves the target response unchanged. Reducing Twist or Bend individually from 1000000 to 10000 lowers lateral slope from approximately 21.16 to 16.17 or 10.90. A positive Static Curve Peak Grip and a 4° target can operate simultaneously.
+* '''Direct slip-speed law:''' Independent changes to Lat Static/Slide (<code>0.7/0.3</code>), Lon Static/Slide (<code>1.6/0.9</code>), and load-sensitivity powers (zero) support the directional scaling. Changing only Static Peak Grip/At Vel/H/N to <code>1.4/12/2/1.5</code> while keeping the sliding curve unchanged supports the independent static law. Speed Sensitivity 0.02 favors bypass: 93.9% versus 43.5% within 0.01 combined friction error. Viscous Force 0.02 and Max Viscous Force 0.25 favor the additive term: 98.0% versus 30.5% within 0.01.
+* '''Heat and rolling moment:''' With air and inner transfer zero, Thermal Friction Constant 0.025 versus 0.05 supports using DSSF effective sliding coefficients in the common heating law. With Base and Sa zero, 18 kg and 72 kg tires support the mass/angular-speed coefficient to within 0.03%.
+* '''Zero grip knots:''' With static/slide friction <code>1/0.1</code>, Cold/Peak/Max grip = <code>0/1/0</code>, Operating Temperature 75 °C, Thermal Friction Constant 0, air transfer 2 and inner transfer 0, all tires stabilize at 74.99749 °C. The near-peak static release is consistent with 1, not 0. The exact zero-knot interior law remains unresolved. The workbook’s positive interpolation floor (default 1e−12) is illustrative, not a measured game constant.
+
+All measurements are telemetry comparisons; the equations are reconstructions rather than disassembled engine code.

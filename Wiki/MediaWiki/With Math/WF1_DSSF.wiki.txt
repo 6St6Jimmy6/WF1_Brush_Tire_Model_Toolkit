@@ -1,0 +1,34 @@
+'''Direct Slip Speed Friction (DSSF)'''
+
+Companion articles: [[WF1 Brush Tire Model]] · [[Vehicle Physics Tire Dynamics Profiles (.vpdp)]] · [[WF1 Parameter Activation Matrix]] · [[Temperature Shifter Friction (TSF)]] · [[Direct Slip Speed Friction (DSSF)]] · [[Load Dependent Stiffness Curves (LDS)]] · [[Target Slip Stiffness (TSS)]] · [[Model A]] · [[Model B]] · [[Model C]] · [[Model D]]
+
+__TOC__
+
+== Activation ==
+
+Positive Static Friction Curve Peak Grip selects DSSF for both static and sliding curves (Models C and D). WLF, static-temperature grip and Speed Sensitivity are bypassed; thermal state calculations continue. A zero Slide Peak Grip is a dip, not a switch.
+
+== Independent static and sliding laws ==
+
+Each curve uses its own lateral base coefficient, Peak Grip, At Vel, H and N. Use actual resultant slip speed in m/s without temperature shifting. The configured peak is not necessarily attained when <code>N > 1</code>.
+
+<pre>x = vₛ / Vp
+z = x + N × exp(−x)
+C(vₛ) = μ0 + (μp − μ0) × exp[−(H × log10(z))²]
+μj,y,eff = Cj(vₛ) × Gy
+μj,x,eff = Cj(vₛ) × μj,x × Gx²
+μrelease = max(μstatic,eff, μslide,eff)</pre>
+
+== Parameters ==
+
+Peak Grip controls the theoretical extremum; At Vel scales speed; H controls logarithmic width; N changes the velocity transform and achievable extremum. Static and sliding curves are independent. Lat Friction Static/Slide supply the corresponding baseline; Lon Friction Static/Slide supply the directional scale.
+
+[[File:WF1_DSSF_Slide_Parameter_Sweeps.png|thumb|center|900px|DSSF coefficient before directional scaling and pressure integration. Reference: <code>Lat Friction Slide = 0.5</code>; <code>Slide Peak Grip/At Vel/H/N = 0.8/3/5/0.8</code> (At Vel in m/s). Only the plotted parameter varies. <code>Static Peak Grip = 1.4</code> in the spreadsheet comparison; any positive Static Peak Grip keeps DSSF enabled. A zero Slide Peak Grip produces a dip, not a disabled sliding curve.]]
+
+[[File:WF1_DSSF_Static_Parameter_Sweeps.png|thumb|center|900px|DSSF static coefficient before directional scaling. Reference: <code>Lat Friction Static = 1</code>; <code>Static Peak Grip/At Vel/H/N = 1.4/12/2/1.5</code> (At Vel in m/s). Only the plotted parameter varies. Static Peak Grip stays positive in every curve; setting it to zero changes the friction branch to TSF.]]
+
+[[File:WF1_DSSF_Whole_Tire_Sweeps.png|thumb|center|900px|Pure longitudinal DSSF local solver, neutral load sensitivity; <code>Lon Friction Static/Slide = 1/1</code>; 8 midpoint elements; <code>kx = 10 MN/m²</code>; <code>Fz = 4000 N</code>; <code>R = 0.2875 m</code>; <code>vertical spring rate = 300000 N/m</code>; <code>n = 2; b = 0</code>. Slip speed = 20 × absolute slip ratio (m/s). Fixed static curve: <code>Lat Friction Static = 1</code>; <code>Static Peak Grip/At Vel/H/N = 1.4/12/2/1.5</code>. Reference slide curve: <code>Lat Friction Slide = 0.5</code>; <code>Slide Peak Grip/At Vel/H/N = 0.8/3/5/0.8</code> (At Vel in m/s for both curves). Only the plotted slide parameter varies; Static Peak Grip remains positive.]]
+
+== Scope and limitations ==
+
+All curves and equations describe the reconstructed local brush solver. Telemetry was recorded by an independent program that reads game memory; it is not a built-in telemetry feed. Flexible carcass, camber coupling, relaxation and some thermal interactions remain separate research topics.

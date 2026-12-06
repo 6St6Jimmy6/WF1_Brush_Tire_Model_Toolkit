@@ -13,6 +13,7 @@ Sub WF1Refresh(Optional wfEvent As Variant)
         MsgBox "Vertical load must be positive.",48,"WF1" : Exit Sub
     End If
     wfDoc.calculateAll()
+    WF1RefreshBristleCharts
 End Sub
 
 Sub WF1OpenSetup(Optional wfEvent As Variant)
@@ -249,4 +250,70 @@ Failed:
     On Error Resume Next
     If wfUrl <> "" Then DeleteWF1Temp(wfUrl)
     MsgBox "Cannot apply profile: " & wfFailure,48,"WF1"
+End Sub
+
+' Bristle Debug shared dashboard: keep native chart ranges equal to the current element count.
+Sub WF1RefreshBristleCharts(Optional wfEvent As Variant)
+    Dim wfDoc As Object, wfSheet As Object, wfCharts As Object, wfTableChart As Object
+    Dim wfChart As Object, wfDiagram As Object, wfRange As Object, wfSeries As Object
+    Dim wfN As Long, wfI As Long, wfJ As Long, wfCol As Long, wfMode As String, wfKind As String
+    Dim wfColors As Variant, wfNames As Variant, wfRanges As Variant, wfAddr(1) As New com.sun.star.table.CellRangeAddress
+    wfDoc = ThisComponent : wfSheet = wfDoc.Sheets.getByName("Bristle Debug")
+    wfN = wfDoc.Sheets.getByName("Tire Setup").getCellRangeByName("B54").Value
+    If wfN < 2 Or wfN > 64 Then Exit Sub
+    wfMode = wfSheet.getCellRangeByName("N4").String
+    wfCharts = wfSheet.getCharts()
+    wfColors = Array(RGB(0,176,80),RGB(233,80,48),RGB(133,133,133))
+    wfNames = Array("WF1Uniform1","WF1Uniform2","WF1Uniform3","WF1Uniform4")
+    For wfI = 0 To 3
+        wfTableChart = wfCharts.getByName(wfNames(wfI))
+        wfChart = wfTableChart.getEmbeddedObject()
+        wfCol = 1 + 3*wfI
+        wfAddr(0) = wfSheet.getCellRangeByPosition(0,519,0,519+wfN).getRangeAddress()
+        wfAddr(1) = wfSheet.getCellRangeByPosition(wfCol,519,wfCol+2,519+wfN).getRangeAddress()
+        wfRanges = wfTableChart.getRanges()
+        If wfRanges(0).EndRow <> 519+wfN Then
+            wfTableChart.setRanges(wfAddr())
+            wfTableChart.setHasColumnHeaders(True) : wfTableChart.setHasRowHeaders(True)
+        End If
+        wfKind = "com.sun.star.chart.BarDiagram"
+        If wfMode = "Interpolated" Then wfKind = "com.sun.star.chart.AreaDiagram"
+        wfDiagram = wfChart.getDiagram()
+        If wfDiagram.getDiagramType() <> wfKind Then
+            wfChart.setDiagram(wfChart.createInstance(wfKind))
+            wfDiagram = wfChart.getDiagram()
+        End If
+        wfDiagram.Stacked = True
+        On Error Resume Next
+        wfDiagram.Vertical = False : wfDiagram.Percent = False
+        wfDiagram.getYAxis().GapWidth = 0 : wfDiagram.getYAxis().Overlap = 100
+        For wfJ = 0 To 2
+            wfSeries = wfDiagram.getDataRowProperties(wfJ)
+            wfSeries.FillColor = wfColors(wfJ)
+            wfSeries.LineStyle = com.sun.star.drawing.LineStyle.NONE
+        Next wfJ
+        On Error GoTo 0
+    Next wfI
+    ' XY diagnostics use explicit two-point coordinates for every active bristle.
+    ' Use complete 128-point data range with inactive cells returning #N/A; no category padding.
+End Sub
+
+' Content changed event: update native chart ranges/types only for the two controls.
+Sub WF1BristleSettingsChanged(Optional wfEvent As Variant)
+    Static wfBusy As Boolean
+    Dim wfDoc As Object, wfAddr As Object, wfIndex As Long, wfIsMode As Boolean, wfIsCount As Boolean
+    On Error GoTo Finished
+    If wfBusy Then Exit Sub
+    wfDoc = ThisComponent
+    wfAddr = wfEvent.getRangeAddress()
+    wfIndex = wfDoc.Sheets.getByName("Bristle Debug").getCellRangeByName("N4").getRangeAddress().Sheet
+    wfIsMode = (wfAddr.Sheet = wfIndex And wfAddr.StartColumn <= 13 And wfAddr.EndColumn >= 13 And wfAddr.StartRow <= 3 And wfAddr.EndRow >= 3)
+    wfIndex = wfDoc.Sheets.getByName("Tire Setup").getCellRangeByName("B54").getRangeAddress().Sheet
+    wfIsCount = (wfAddr.Sheet = wfIndex And wfAddr.StartColumn <= 1 And wfAddr.EndColumn >= 1 And wfAddr.StartRow <= 53 And wfAddr.EndRow >= 53)
+    If Not (wfIsMode Or wfIsCount) Then Exit Sub
+    wfBusy = True
+    wfDoc.calculateAll()
+    WF1RefreshBristleCharts
+Finished:
+    wfBusy = False
 End Sub

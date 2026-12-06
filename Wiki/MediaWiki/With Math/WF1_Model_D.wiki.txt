@@ -1,0 +1,33 @@
+'''Model D'''
+
+Companion articles: [[WF1 Brush Tire Model]] · [[Vehicle Physics Tire Dynamics Profiles (.vpdp)]] · [[WF1 Parameter Activation Matrix]] · [[Temperature Shifter Friction (TSF)]] · [[Direct Slip Speed Friction (DSSF)]] · [[Load Dependent Stiffness Curves (LDS)]] · [[Target Slip Stiffness (TSS)]] · [[Model A]] · [[Model B]] · [[Model C]] · [[Model D]]
+
+__TOC__
+
+== Activation ==
+
+Direct Slip Speed Friction (DSSF) + Target Slip Stiffness (TSS). Set <code>Static Friction Curve Peak Grip > 0</code> and <code>Optimal Slipangle > 0</code>. The selectors are independent.
+
+== Active friction calculation ==
+
+Independent static and sliding modified log-Gaussian curves use actual resultant slip speed; WLF, static temperature grip and Speed Sensitivity are bypassed. Directional load scaling is retained.
+
+== Active stiffness calculation ==
+
+The load-adjusted target determines local tread stiffness instead of the imported curves; Load Gain K participates. Twist and Bend are not disabled.
+
+== Shared brush calculation ==
+
+The common solver computes the contact patch and midpoint normal loads, evaluates directional elastic demand, compares that demand with the effective static/sliding threshold, applies anisotropic sliding where released, and integrates force and moment. The pressure correction is applied once at integration.
+
+== Reference example ==
+
+The calculated comparison below shows how DSSF curve settings affect the integrated whole-tire force.
+
+[[File:WF1_DSSF_Whole_Tire_Sweeps.png|thumb|center|900px|Pure longitudinal DSSF local solver, neutral load sensitivity; <code>Lon Friction Static/Slide = 1/1</code>; 8 midpoint elements; <code>kx = 10 MN/m²</code>; <code>Fz = 4000 N</code>; <code>R = 0.2875 m</code>; <code>vertical spring rate = 300000 N/m</code>; <code>n = 2; b = 0</code>. Slip speed = 20 × absolute slip ratio (m/s). Fixed static curve: <code>Lat Friction Static = 1</code>; <code>Static Peak Grip/At Vel/H/N = 1.4/12/2/1.5</code>. Reference slide curve: <code>Lat Friction Slide = 0.5</code>; <code>Slide Peak Grip/At Vel/H/N = 0.8/3/5/0.8</code> (At Vel in m/s for both curves). Only the plotted slide parameter varies; Static Peak Grip remains positive.]]
+
+[[File:WF1_Friction_Stiffness_Load_Speed.png|thumb|center|900px|Same pure longitudinal baseline as the base-parameter plot. LDS uses the explicit local stiffness; TSS uses kx = 2Fz[1.5/tan(αtarget)]/L², with Load Gain K = 0. Load sensitivity Offset = 4000 N; Speed Sensitivity uses vₛ = 20|κ| m/s as an explicit illustration, not a measured travel-speed mapping.]]
+
+== Scope and limitations ==
+
+All curves and equations describe the reconstructed local brush solver. Telemetry was recorded by an independent program that reads game memory; it is not a built-in telemetry feed. Flexible carcass, camber coupling, relaxation and some thermal interactions remain separate research topics.
